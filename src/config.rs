@@ -2,6 +2,14 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
+fn default_hotkey_dictate() -> String {
+    "Ctrl+Space".to_string()
+}
+
+fn default_hotkey_paste() -> String {
+    "Ctrl+Shift+V".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub recording_mode: String,
@@ -21,6 +29,10 @@ pub struct AppConfig {
     pub worker_threads: u32,
     pub soft_ram_limit_mb: u32,
     pub onboarding_completed: bool,
+    #[serde(default = "default_hotkey_dictate")]
+    pub hotkey_dictate: String,
+    #[serde(default = "default_hotkey_paste")]
+    pub hotkey_paste: String,
 }
 
 impl Default for AppConfig {
@@ -43,6 +55,8 @@ impl Default for AppConfig {
             worker_threads: 4,
             soft_ram_limit_mb: 96,
             onboarding_completed: true,
+            hotkey_dictate: default_hotkey_dictate(),
+            hotkey_paste: default_hotkey_paste(),
         }
     }
 }

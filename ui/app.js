@@ -35,8 +35,11 @@ const state = {
     active_pack: "en-es-it-pt.tzf.gz",
     worker_threads: 4,
     soft_ram_limit_mb: 96,
-    onboarding_completed: true
+    onboarding_completed: true,
+    hotkey_dictate: "Ctrl+Space",
+    hotkey_paste: "Ctrl+Shift+V"
   },
+  capturingHotkey: null,
   history: [
     {
       id: 256,
@@ -193,8 +196,8 @@ function showOnboardingModal() {
       </div>
     </div>
     <div class="hotkey-guide">
-      <span>Dictate <kbd class="keycap">Ctrl + Space</kbd></span>
-      <span>Lock <kbd class="keycap">Ctrl ×2</kbd></span>
+      <span>Dictate <kbd class="keycap">${esc((state.config.hotkey_dictate || "Ctrl+Space").replace(/\+/g, " + "))}</kbd></span>
+      <span>Paste <kbd class="keycap">${esc((state.config.hotkey_paste || "Ctrl+Shift+V").replace(/\+/g, " + "))}</kbd></span>
       <span>Cancel <kbd class="keycap">Esc</kbd></span>
     </div>
     <div style="display:flex;justify-content:space-between;gap:12px">
@@ -756,6 +759,37 @@ function renderAudio(el) {
   document.getElementById("chimeSwitch").onclick = () => { state.config.sound_cue = !state.config.sound_cue; persistConfig(); render(); };
 }
 
+function keyFromEvent(e) {
+  const c = e.code || "";
+  if (c === "Space") return "Space";
+  if (c === "Enter") return "Enter";
+  if (c === "Tab") return "Tab";
+  if (c === "Backquote") return "`";
+  if (c === "Minus") return "-";
+  if (c === "Equal") return "=";
+  if (c === "Semicolon") return ";";
+  if (c === "Quote") return "'";
+  if (c === "Comma") return ",";
+  if (c === "Period") return ".";
+  if (c === "Slash") return "/";
+  if (c === "Backslash") return "\\";
+  if (c === "BracketLeft") return "[";
+  if (c === "BracketRight") return "]";
+  if (/^Key[A-Z]$/.test(c)) return c.slice(3);
+  if (/^Digit[0-9]$/.test(c)) return c.slice(5);
+  if (/^F([1-9]|1[0-2])$/.test(c)) return c;
+  if (["Insert", "Delete", "Home", "End", "PageUp", "PageDown", "Pause", "CapsLock"].includes(c)) return c;
+  return null;
+}
+
+function formatHotkeyParts(spec) {
+  return String(spec || "")
+    .split("+")
+    .filter(Boolean)
+    .map((p) => `<span class="keycap">${esc(p)}</span>`)
+    .join("");
+}
+
 function renderSettings(el) {
   const toggles = [
     ["auto_paste_on_release", "Auto-paste on release"],
@@ -766,16 +800,32 @@ function renderSettings(el) {
     ["show_trace_in_sidebar", "Show Trace in sidebar"],
     ["launch_at_login", "Launch at login"]
   ];
+  const dKey = state.config.hotkey_dictate || "Ctrl+Space";
+  const pKey = state.config.hotkey_paste || "Ctrl+Shift+V";
+  const capD = state.capturingHotkey === "hotkey_dictate";
+  const capP = state.capturingHotkey === "hotkey_paste";
 
   el.innerHTML = `
     <div class="page-title">Settings</div>
     <div class="split">
       <div style="flex:1;display:flex;flex-direction:column;gap:16px">
         <div class="panel" style="display:flex;flex-direction:column;gap:12px">
-          <span style="font-size:15px;font-weight:500;color:var(--text-sec)">Global hotkeys</span>
-          <div class="head-row"><span style="font-size:13px">Hold to dictate</span><div style="display:flex;gap:4px"><span class="keycap accent">Ctrl</span><span class="keycap accent">Space</span></div></div>
-          <div class="head-row"><span style="font-size:13px">Toggle lock</span><div style="display:flex;gap:4px"><span class="keycap">Ctrl</span><span class="keycap">×2</span></div></div>
-          <div class="head-row"><span style="font-size:13px">Paste last transcript</span><div style="display:flex;gap:4px"><span class="keycap">Ctrl</span><span class="keycap">Shift</span><span class="keycap">V</span></div></div>
+          <div class="head-row">
+            <span style="font-size:15px;font-weight:500;color:var(--text-sec)">Global hotkeys</span>
+            <button class="link-btn" style="font-size:12px;color:var(--text-mut)" id="resetHotkeysBtn">Reset</button>
+          </div>
+          <div class="head-row">
+            <span style="font-size:13px">Dictate</span>
+            <button class="hotkey-btn ${capD ? "recording" : ""}" data-hk="hotkey_dictate" title="Click to change">
+              ${capD ? "Press keys…" : formatHotkeyParts(dKey)}
+            </button>
+          </div>
+          <div class="head-row">
+            <span style="font-size:13px">Paste last transcript</span>
+            <button class="hotkey-btn ${capP ? "recording" : ""}" data-hk="hotkey_paste" title="Click to change">
+              ${capP ? "Press keys…" : formatHotkeyParts(pKey)}
+            </button>
+          </div>
           <div class="head-row"><span style="font-size:13px">Cancel recording</span><span class="keycap">Esc</span></div>
         </div>
         <div class="panel" style="flex:1;display:flex;flex-direction:column;gap:12px">
@@ -803,6 +853,20 @@ function renderSettings(el) {
       </div>
     </div>
   `;
+  el.querySelectorAll("[data-hk]").forEach((btn) => {
+    btn.onclick = () => {
+      state.capturingHotkey = state.capturingHotkey === btn.dataset.hk ? null : btn.dataset.hk;
+      render();
+    };
+  });
+  document.getElementById("resetHotkeysBtn").onclick = () => {
+    state.capturingHotkey = null;
+    state.config.hotkey_dictate = "Ctrl+Space";
+    state.config.hotkey_paste = "Ctrl+Shift+V";
+    persistConfig();
+    showToast("Hotkeys reset to default");
+    render();
+  };
   el.querySelectorAll("[data-tkey]").forEach((sw) => {
     sw.onclick = () => {
       const k = sw.dataset.tkey;
@@ -1006,6 +1070,35 @@ document.getElementById("toastUndo").onclick = () => {
   }
 };
 window.addEventListener("keydown", (e) => {
+  if (state.capturingHotkey) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === "Escape") {
+      state.capturingHotkey = null;
+      render();
+      return;
+    }
+    const key = keyFromEvent(e);
+    if (!key) return;
+    const parts = [];
+    if (e.ctrlKey) parts.push("Ctrl");
+    if (e.altKey) parts.push("Alt");
+    if (e.shiftKey) parts.push("Shift");
+    if (e.metaKey) parts.push("Win");
+    if (parts.length === 0 && !/^F([1-9]|1[0-2])$/.test(key) && key !== "Pause") {
+      showToast("Add Ctrl, Alt, Shift, or use an F-key");
+      return;
+    }
+    parts.push(key);
+    const combo = parts.join("+");
+    const target = state.capturingHotkey;
+    state.capturingHotkey = null;
+    state.config[target] = combo;
+    persistConfig();
+    if (!hasIpc()) showToast(`Shortcut set to ${combo}`);
+    render();
+    return;
+  }
   if (e.key === "Escape" && state.recording) cancelRecording();
   if (e.key === "Escape" && !document.getElementById("modalBackdrop").classList.contains("hidden")) closeModal();
 });

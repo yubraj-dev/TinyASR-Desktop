@@ -582,6 +582,20 @@ html, body {
   background: #FFFFFF; border: 1px solid var(--border-ctrl); color: var(--text-pri);
 }
 .keycap.accent { background: var(--accent-soft); border-color: var(--accent-ring); color: var(--accent); }
+.hotkey-btn {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 4px 10px; border-radius: 8px;
+  background: #FFFFFF; border: 1px solid var(--border-ctrl);
+  color: var(--text-pri); font-family: var(--font-mono); font-size: 12px;
+  box-shadow: var(--shadow-sec); cursor: pointer;
+  transition: border-color 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.hotkey-btn:hover { background: #F9FAFB; border-color: #9CA3AF; }
+.hotkey-btn.recording {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
 
 /* Tactile 3-part Recording Overlay Pill */
 .live-overlay {

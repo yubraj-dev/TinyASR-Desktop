@@ -13,7 +13,10 @@ use global_hotkey::{
     GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
 };
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicU32, Ordering},
+    Arc, Mutex,
+};
 use std::time::Duration;
 use tao::{
     event::{Event, StartCause, WindowEvent},
@@ -33,9 +36,103 @@ enum UserEvent {
     SetTransparency(bool),
     HotkeyToggleRecord,
     HotkeyPasteLast,
+    RebindHotkeys,
     ShowWindow,
     QuitApp,
     TrayTooltip(String),
+}
+
+fn parse_hotkey(spec: &str) -> Option<HotKey> {
+    let mut mods = Modifiers::empty();
+    let mut key_code: Option<Code> = None;
+
+    for raw in spec.split('+') {
+        let part = raw.trim().to_ascii_lowercase();
+        if part.is_empty() {
+            continue;
+        }
+        match part.as_str() {
+            "ctrl" | "control" => mods |= Modifiers::CONTROL,
+            "alt" => mods |= Modifiers::ALT,
+            "shift" => mods |= Modifiers::SHIFT,
+            "win" | "super" | "meta" | "cmd" => mods |= Modifiers::SUPER,
+            "space" => key_code = Some(Code::Space),
+            "enter" | "return" => key_code = Some(Code::Enter),
+            "tab" => key_code = Some(Code::Tab),
+            "backquote" | "`" | "tilde" => key_code = Some(Code::Backquote),
+            "minus" | "-" => key_code = Some(Code::Minus),
+            "equal" | "=" => key_code = Some(Code::Equal),
+            "semicolon" | ";" => key_code = Some(Code::Semicolon),
+            "quote" | "'" => key_code = Some(Code::Quote),
+            "comma" | "," => key_code = Some(Code::Comma),
+            "period" | "." => key_code = Some(Code::Period),
+            "slash" | "/" => key_code = Some(Code::Slash),
+            "backslash" | "\\" => key_code = Some(Code::Backslash),
+            "bracketleft" | "[" => key_code = Some(Code::BracketLeft),
+            "bracketright" | "]" => key_code = Some(Code::BracketRight),
+            "insert" | "ins" => key_code = Some(Code::Insert),
+            "delete" | "del" => key_code = Some(Code::Delete),
+            "home" => key_code = Some(Code::Home),
+            "end" => key_code = Some(Code::End),
+            "pageup" | "pgup" => key_code = Some(Code::PageUp),
+            "pagedown" | "pgdn" => key_code = Some(Code::PageDown),
+            "pause" => key_code = Some(Code::Pause),
+            "capslock" => key_code = Some(Code::CapsLock),
+            "f1" => key_code = Some(Code::F1),
+            "f2" => key_code = Some(Code::F2),
+            "f3" => key_code = Some(Code::F3),
+            "f4" => key_code = Some(Code::F4),
+            "f5" => key_code = Some(Code::F5),
+            "f6" => key_code = Some(Code::F6),
+            "f7" => key_code = Some(Code::F7),
+            "f8" => key_code = Some(Code::F8),
+            "f9" => key_code = Some(Code::F9),
+            "f10" => key_code = Some(Code::F10),
+            "f11" => key_code = Some(Code::F11),
+            "f12" => key_code = Some(Code::F12),
+            "a" => key_code = Some(Code::KeyA),
+            "b" => key_code = Some(Code::KeyB),
+            "c" => key_code = Some(Code::KeyC),
+            "d" => key_code = Some(Code::KeyD),
+            "e" => key_code = Some(Code::KeyE),
+            "f" => key_code = Some(Code::KeyF),
+            "g" => key_code = Some(Code::KeyG),
+            "h" => key_code = Some(Code::KeyH),
+            "i" => key_code = Some(Code::KeyI),
+            "j" => key_code = Some(Code::KeyJ),
+            "k" => key_code = Some(Code::KeyK),
+            "l" => key_code = Some(Code::KeyL),
+            "m" => key_code = Some(Code::KeyM),
+            "n" => key_code = Some(Code::KeyN),
+            "o" => key_code = Some(Code::KeyO),
+            "p" => key_code = Some(Code::KeyP),
+            "q" => key_code = Some(Code::KeyQ),
+            "r" => key_code = Some(Code::KeyR),
+            "s" => key_code = Some(Code::KeyS),
+            "t" => key_code = Some(Code::KeyT),
+            "u" => key_code = Some(Code::KeyU),
+            "v" => key_code = Some(Code::KeyV),
+            "w" => key_code = Some(Code::KeyW),
+            "x" => key_code = Some(Code::KeyX),
+            "y" => key_code = Some(Code::KeyY),
+            "z" => key_code = Some(Code::KeyZ),
+            "0" => key_code = Some(Code::Digit0),
+            "1" => key_code = Some(Code::Digit1),
+            "2" => key_code = Some(Code::Digit2),
+            "3" => key_code = Some(Code::Digit3),
+            "4" => key_code = Some(Code::Digit4),
+            "5" => key_code = Some(Code::Digit5),
+            "6" => key_code = Some(Code::Digit6),
+            "7" => key_code = Some(Code::Digit7),
+            "8" => key_code = Some(Code::Digit8),
+            "9" => key_code = Some(Code::Digit9),
+            _ => return None,
+        }
+    }
+
+    let code = key_code?;
+    let m = if mods.is_empty() { None } else { Some(mods) };
+    Some(HotKey::new(m, code))
 }
 
 fn build_tray_icon() -> Option<TrayIconImage> {
@@ -178,11 +275,19 @@ fn handle_ipc(raw: &str, state: Arc<SharedState>, proxy: EventLoopProxy<UserEven
         "save_config" => {
             if let Ok(new_cfg) = serde_json::from_value::<AppConfig>(msg.payload) {
                 let reduce = new_cfg.reduce_transparency;
+                let hk_changed = state
+                    .config
+                    .lock()
+                    .map(|c| c.hotkey_dictate != new_cfg.hotkey_dictate || c.hotkey_paste != new_cfg.hotkey_paste)
+                    .unwrap_or(false);
                 save_config(&new_cfg);
                 if let Ok(mut c) = state.config.lock() {
                     *c = new_cfg;
                 }
                 let _ = proxy.send_event(UserEvent::SetTransparency(reduce));
+                if hk_changed {
+                    let _ = proxy.send_event(UserEvent::RebindHotkeys);
+                }
             }
         }
         "toggle_pin" => {
@@ -503,7 +608,7 @@ fn main() {
 
     let tray_menu = Menu::new();
     let item_open = MenuItem::new("Open TinyASR", true, None);
-    let item_dictate = MenuItem::new("Dictate (Ctrl+Space)", true, None);
+    let item_dictate = MenuItem::new("Dictate", true, None);
     let item_paste = MenuItem::new("Paste last transcript", true, None);
     let item_sep = PredefinedMenuItem::separator();
     let item_quit = MenuItem::new("Quit TinyASR", true, None);
@@ -517,7 +622,7 @@ fn main() {
     let tray_icon = build_tray_icon().and_then(|icon| {
         TrayIconBuilder::new()
             .with_menu(Box::new(tray_menu))
-            .with_tooltip("TinyASR — Ready")
+            .with_tooltip(&format!("TinyASR — Ready ({})", cfg.hotkey_dictate))
             .with_icon(icon)
             .build()
             .ok()
@@ -557,24 +662,37 @@ fn main() {
     });
 
     let hk_manager = GlobalHotKeyManager::new().ok();
-    let hk_dictate = HotKey::new(Some(Modifiers::CONTROL), Code::Space);
-    let hk_paste = HotKey::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyV);
-    let hk_dictate_id = hk_dictate.id();
-    let hk_paste_id = hk_paste.id();
+    let mut active_dictate = parse_hotkey(&cfg.hotkey_dictate)
+        .or_else(|| parse_hotkey("Ctrl+Space"));
+    let mut active_paste = parse_hotkey(&cfg.hotkey_paste)
+        .or_else(|| parse_hotkey("Ctrl+Shift+V"));
+
+    let dictate_id = Arc::new(AtomicU32::new(0));
+    let paste_id = Arc::new(AtomicU32::new(0));
     if let Some(ref mgr) = hk_manager {
-        let _ = mgr.register(hk_dictate);
-        let _ = mgr.register(hk_paste);
+        if let Some(hk) = active_dictate {
+            if mgr.register(hk).is_ok() {
+                dictate_id.store(hk.id(), Ordering::SeqCst);
+            }
+        }
+        if let Some(hk) = active_paste {
+            if mgr.register(hk).is_ok() {
+                paste_id.store(hk.id(), Ordering::SeqCst);
+            }
+        }
     }
 
     let px_hk = proxy.clone();
+    let did_rx = dictate_id.clone();
+    let pid_rx = paste_id.clone();
     std::thread::spawn(move || {
         let rx = GlobalHotKeyEvent::receiver();
         loop {
             if let Ok(ev) = rx.recv() {
                 if ev.state == HotKeyState::Pressed {
-                    if ev.id == hk_dictate_id {
+                    if ev.id == did_rx.load(Ordering::SeqCst) && ev.id != 0 {
                         let _ = px_hk.send_event(UserEvent::HotkeyToggleRecord);
-                    } else if ev.id == hk_paste_id {
+                    } else if ev.id == pid_rx.load(Ordering::SeqCst) && ev.id != 0 {
                         let _ = px_hk.send_event(UserEvent::HotkeyPasteLast);
                     }
                 }
@@ -634,6 +752,51 @@ fn main() {
                 webview_opt = None;
                 *control_flow = ControlFlow::Exit;
             }
+            Event::UserEvent(UserEvent::RebindHotkeys) => {
+                if let Some(ref mgr) = hk_manager {
+                    let (d_str, p_str) = state
+                        .config
+                        .lock()
+                        .map(|c| (c.hotkey_dictate.clone(), c.hotkey_paste.clone()))
+                        .unwrap_or_else(|_| ("Ctrl+Space".to_string(), "Ctrl+Shift+V".to_string()));
+
+                    if let Some(old) = active_dictate.take() {
+                        let _ = mgr.unregister(old);
+                    }
+                    if let Some(old) = active_paste.take() {
+                        let _ = mgr.unregister(old);
+                    }
+                    dictate_id.store(0, Ordering::SeqCst);
+                    paste_id.store(0, Ordering::SeqCst);
+
+                    let mut warn: Option<String> = None;
+                    if let Some(hk) = parse_hotkey(&d_str) {
+                        if mgr.register(hk).is_ok() {
+                            dictate_id.store(hk.id(), Ordering::SeqCst);
+                            active_dictate = Some(hk);
+                        } else {
+                            warn = Some(format!("{} is already in use by another app", d_str));
+                        }
+                    } else {
+                        warn = Some(format!("Unsupported shortcut: {}", d_str));
+                    }
+
+                    if let Some(hk) = parse_hotkey(&p_str) {
+                        if mgr.register(hk).is_ok() {
+                            paste_id.store(hk.id(), Ordering::SeqCst);
+                            active_paste = Some(hk);
+                        } else if warn.is_none() {
+                            warn = Some(format!("{} is already in use by another app", p_str));
+                        }
+                    }
+
+                    if let Some(ref tray) = tray_icon {
+                        let _ = tray.set_tooltip(Some(&format!("TinyASR — Ready ({})", d_str)));
+                    }
+                    let msg = warn.unwrap_or_else(|| format!("Shortcut updated: {}", d_str));
+                    push_js_event(&proxy, "toast", &serde_json::json!({ "message": msg }));
+                }
+            }
             Event::UserEvent(UserEvent::TrayTooltip(tip)) => {
                 if let Some(ref tray) = tray_icon {
                     let _ = tray.set_tooltip(Some(&tip));
@@ -653,7 +816,12 @@ fn main() {
                     webview_opt = None;
                     window.set_visible(false);
                     if let Some(ref tray) = tray_icon {
-                        let _ = tray.set_tooltip(Some("TinyASR — Ready (Ctrl+Space)"));
+                        let hk = state
+                            .config
+                            .lock()
+                            .map(|c| c.hotkey_dictate.clone())
+                            .unwrap_or_else(|_| "Ctrl+Space".to_string());
+                        let _ = tray.set_tooltip(Some(&format!("TinyASR — Ready ({})", hk)));
                     }
                 }
                 _ => {}
