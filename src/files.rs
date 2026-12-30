@@ -220,7 +220,6 @@ pub fn words_to_cues(words: &[WordSpan], fallback_duration_s: f32) -> Vec<Subtit
     let mut cues: Vec<SubtitleCue> = Vec::new();
     let mut cur_text = String::new();
     let mut cur_start = words[0].start.max(0.0);
-    let mut cur_end = words[0].end.max(cur_start + 0.2);
     let mut cur_words = 0usize;
 
     for (i, w) in words.iter().enumerate() {
@@ -228,7 +227,7 @@ pub fn words_to_cues(words: &[WordSpan], fallback_duration_s: f32) -> Vec<Subtit
             cur_text.push(' ');
         }
         cur_text.push_str(&w.text);
-        cur_end = w.end.max(cur_start + 0.1);
+        let cur_end = w.end.max(cur_start + 0.1);
         cur_words += 1;
 
         let next_gap = words
