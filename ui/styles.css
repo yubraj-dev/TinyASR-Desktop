@@ -37,6 +37,46 @@
 
   --font-ui: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   --font-mono: "Space Mono", "Cascadia Mono", Consolas, monospace;
+
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@keyframes viewEnter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes pillEnter {
+  from { opacity: 0; transform: translate(-50%, 14px) scale(0.94); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+
+@keyframes chipEnter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes toastEnter {
+  from { opacity: 0; transform: translateY(10px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes modalFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes modalRise {
+  from { opacity: 0; transform: translateY(10px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 body.reduce-transparency {
@@ -329,6 +369,9 @@ html, body {
   min-height: 0;
   padding-right: 2px;
 }
+.view-container.view-enter {
+  animation: viewEnter 220ms var(--ease) both;
+}
 .view-container::-webkit-scrollbar { width: 6px; }
 .view-container::-webkit-scrollbar-thumb { background: rgba(17, 24, 39, 0.14); border-radius: 3px; }
 
@@ -467,9 +510,14 @@ html, body {
   background: #FFFFFF;
   border: 1px solid var(--border-soft);
   cursor: pointer;
-  transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: background-color 140ms var(--ease), border-color 140ms var(--ease), transform 120ms var(--ease);
+  animation: viewEnter 240ms var(--ease) both;
 }
-.recent-row:hover { background: #F9FAFB; }
+.recent-row:nth-child(2) { animation-delay: 35ms; }
+.recent-row:nth-child(3) { animation-delay: 70ms; }
+.recent-row:nth-child(4) { animation-delay: 105ms; }
+.recent-row:hover { background: #F9FAFB; border-color: var(--border-card); }
+.recent-row:active { transform: scale(0.992); }
 .recent-txt { display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--text-pri); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 620px; }
 .recent-meta { display: flex; gap: 16px; font-size: 12px; color: var(--text-mut); flex-shrink: 0; }
 
@@ -568,12 +616,18 @@ html, body {
   background: #D4D4D8; border: none;
   display: flex; align-items: center; justify-content: flex-start;
   cursor: pointer; flex-shrink: 0;
-  transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: background-color 180ms var(--ease);
 }
-.switch.on { background: var(--ok); justify-content: flex-end; }
+.switch.on { background: var(--ok); }
 .switch-knob {
   width: 18px; height: 18px; border-radius: 9px; background: #FFFFFF;
   box-shadow: var(--shadow-knob);
+  transform: translateX(0);
+  transition: transform 180ms var(--ease);
+  will-change: transform;
+}
+.switch.on .switch-knob {
+  transform: translateX(18px);
 }
 
 .keycap {
@@ -603,6 +657,13 @@ html, body {
   left: 50%; bottom: 28px; transform: translateX(-50%);
   display: flex; flex-direction: column; align-items: center; gap: 12px;
   z-index: 50;
+  animation: pillEnter 260ms var(--ease) both;
+  transition: opacity 180ms var(--ease), transform 180ms var(--ease);
+}
+.live-overlay.is-leaving {
+  opacity: 0;
+  transform: translate(-50%, 10px) scale(0.95);
+  pointer-events: none;
 }
 .lo-chip {
   padding: 8px 16px;
@@ -615,6 +676,7 @@ html, body {
   max-width: 480px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   box-shadow: var(--shadow-pill);
+  animation: chipEnter 200ms var(--ease) both;
 }
 .rec-pill-row {
   display: flex;
@@ -628,10 +690,10 @@ html, body {
   box-shadow: var(--shadow-pill);
   display: grid; place-items: center;
   cursor: pointer;
-  transition: transform 130ms cubic-bezier(0.22, 1, 0.36, 1), background-color 130ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 130ms var(--ease), background-color 130ms var(--ease), border-color 130ms var(--ease);
 }
-.pill-circle:hover { background: #F9FAFB; }
-.pill-circle:active { transform: scale(0.95); }
+.pill-circle:hover { background: #F9FAFB; border-color: var(--border-ctrl); }
+.pill-circle:active { transform: scale(0.92); }
 .chk-icon {
   width: 14px; height: 8px;
   border-left: 2.3px solid #18181B;
@@ -648,7 +710,13 @@ html, body {
   display: flex; align-items: center; justify-content: center;
 }
 .lo-wave { display: flex; align-items: center; gap: 5px; height: 24px; }
-.lo-wave .bar { width: 4px; border-radius: 2px; background: var(--rec-red); height: 10px; transition: height 80ms linear; }
+.lo-wave .bar {
+  width: 4px; height: 24px; border-radius: 2px; background: var(--rec-red);
+  transform-origin: center;
+  transform: scaleY(0.42);
+  transition: transform 90ms linear;
+  will-change: transform;
+}
 .rec-arc {
   position: absolute;
   inset: -1px;
@@ -674,6 +742,7 @@ html, body {
   background: #FFFFFF; border: 1px solid var(--border-ctrl);
   color: var(--text-pri); font-size: 13px;
   box-shadow: var(--shadow-win);
+  animation: toastEnter 200ms var(--ease) both;
 }
 .toast-undo {
   background: none; border: none; color: var(--accent); font-family: var(--font-mono);
@@ -683,6 +752,7 @@ html, body {
 .modal-backdrop {
   position: fixed; inset: 0; background: rgba(17, 24, 39, 0.28); z-index: 80;
   display: grid; place-items: center;
+  animation: modalFade 160ms var(--ease) both;
 }
 .modal-sheet {
   width: 460px; max-width: calc(100vw - 40px); border-radius: 16px;
@@ -690,6 +760,7 @@ html, body {
   border: 1px solid var(--border-soft);
   display: flex; flex-direction: column; gap: 16px;
   box-shadow: 0 20px 56px rgba(17, 24, 39, 0.16);
+  animation: modalRise 220ms var(--ease) both;
 }
 .hotkey-guide {
   display: flex; justify-content: space-between; align-items: center; gap: 12px;

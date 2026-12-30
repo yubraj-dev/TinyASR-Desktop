@@ -756,7 +756,11 @@ function renderAudio(el) {
   document.getElementById("silSlider").oninput = (e) => { state.config.silence_delay_ms = Number(e.target.value); document.getElementById("silVal").textContent = `${state.config.silence_delay_ms} ms`; persistConfig(); };
   document.getElementById("gainSlider").oninput = (e) => { state.config.input_gain_db = Number(e.target.value); document.getElementById("gainVal").textContent = `+${state.config.input_gain_db.toFixed(1)} dB`; persistConfig(); };
   el.querySelectorAll("[data-mode]").forEach((m) => m.onclick = () => { state.config.recording_mode = m.dataset.mode; persistConfig(); render(); });
-  document.getElementById("chimeSwitch").onclick = () => { state.config.sound_cue = !state.config.sound_cue; persistConfig(); render(); };
+  document.getElementById("chimeSwitch").onclick = (e) => {
+    state.config.sound_cue = !state.config.sound_cue;
+    e.currentTarget.classList.toggle("on", !!state.config.sound_cue);
+    persistConfig();
+  };
 }
 
 function keyFromEvent(e) {
@@ -871,16 +875,23 @@ function renderSettings(el) {
     sw.onclick = () => {
       const k = sw.dataset.tkey;
       state.config[k] = !state.config[k];
+      sw.classList.toggle("on", !!state.config[k]);
       persistConfig();
-      render();
+      if (k === "reduce_transparency" || k === "show_trace_in_sidebar") {
+        setTimeout(() => render(), 190);
+      }
     };
   });
 }
+
+let lastRenderedView = null;
 
 function render() {
   updateEngineMeta();
   renderTopbar();
   const el = document.getElementById("viewContainer");
+  const viewChanged = lastRenderedView !== state.view;
+  lastRenderedView = state.view;
   if (state.view === "home") renderHome(el);
   else if (state.view === "history") renderHistory(el);
   else if (state.view === "trace") renderTrace(el);
@@ -888,14 +899,38 @@ function render() {
   else if (state.view === "files") renderFiles(el);
   else if (state.view === "audio") renderAudio(el);
   else if (state.view === "settings") renderSettings(el);
+  if (viewChanged) {
+    el.classList.remove("view-enter");
+    void el.offsetWidth;
+    el.classList.add("view-enter");
+  }
+}
+
+let overlayHideTimer = null;
+
+function showOverlay(text) {
+  const ov = document.getElementById("liveOverlay");
+  clearTimeout(overlayHideTimer);
+  ov.classList.remove("is-leaving", "hidden");
+  document.getElementById("loText").textContent = text;
+}
+
+function hideOverlay() {
+  const ov = document.getElementById("liveOverlay");
+  if (ov.classList.contains("hidden")) return;
+  ov.classList.add("is-leaving");
+  clearTimeout(overlayHideTimer);
+  overlayHideTimer = setTimeout(() => {
+    ov.classList.add("hidden");
+    ov.classList.remove("is-leaving");
+  }, 190);
 }
 
 function startRecording() {
   if (state.recording) return;
   state.recording = true;
   state.recStartMs = Date.now();
-  document.getElementById("liveOverlay").classList.remove("hidden");
-  document.getElementById("loText").textContent = "Listening…";
+  showOverlay("Listening…");
   const bars = document.querySelectorAll("#loWave .bar");
   const arc = document.getElementById("recArcPath");
   const maxSec = 60;
@@ -908,8 +943,8 @@ function startRecording() {
     const shape = [0.55, 0.9, 0.65, 1.0, 0.7];
     bars.forEach((b, i) => {
       const amp = Math.sin(t + i * 1.15) * 0.5 + 0.5;
-      const h = Math.max(6, Math.min(24, Math.round(6 + amp * 18 * shape[i] * (0.45 + lvl * 0.65))));
-      b.style.height = `${h}px`;
+      const scale = Math.max(0.25, Math.min(1.0, 0.25 + amp * 0.75 * shape[i] * (0.45 + lvl * 0.65)));
+      b.style.transform = `scaleY(${scale.toFixed(2)})`;
     });
   };
   updateWave();
@@ -926,7 +961,7 @@ function stopRecording() {
     document.getElementById("loText").textContent = "Decoding locally…";
     send("stop_recording");
   } else {
-    document.getElementById("liveOverlay").classList.add("hidden");
+    hideOverlay();
     showToast("Dictation saved & copied to clipboard");
   }
 }
@@ -935,7 +970,7 @@ function cancelRecording() {
   if (!state.recording) return;
   state.recording = false;
   clearInterval(state.recTimer);
-  document.getElementById("liveOverlay").classList.add("hidden");
+  hideOverlay();
   send("cancel_recording");
   showToast("Recording cancelled");
 }
@@ -977,10 +1012,9 @@ window.__tinyasrEvent = (name, data) => {
     render();
   } else if (name === "decoding") {
     if (data.active) {
-      document.getElementById("liveOverlay").classList.remove("hidden");
-      document.getElementById("loText").textContent = "Decoding locally…";
+      showOverlay("Decoding locally…");
     } else if (!state.recording) {
-      document.getElementById("liveOverlay").classList.add("hidden");
+      hideOverlay();
     }
   } else if (name === "recording") {
     if (data.active) {
@@ -988,7 +1022,7 @@ window.__tinyasrEvent = (name, data) => {
     } else {
       state.recording = false;
       clearInterval(state.recTimer);
-      document.getElementById("liveOverlay").classList.add("hidden");
+      hideOverlay();
       if (data.item) {
         state.selectedId = data.item.id;
         showToast(`Saved #${data.item.id} (${data.item.words}w · ${data.item.cpu_ms} ms)`);
