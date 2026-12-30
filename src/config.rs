@@ -122,72 +122,6 @@ pub fn count_words(text: &str) -> u32 {
     text.split_whitespace().count() as u32
 }
 
-pub fn seed_history() -> Vec<TranscriptItem> {
-    let t256 = "J7LiteCam build note: test 40 Mbps in low light and keep noise reduction off for cleaner shadows tonight. Also confirm upright 16:9 output when holding the phone in landscape before pushing the release tag.";
-    vec![
-        TranscriptItem {
-            id: 256,
-            title: "J7LiteCam build note".to_string(),
-            text: t256.to_string(),
-            preview: "J7LiteCam build note: test 40 Mbps in low light and keep noise reduction off...".to_string(),
-            lang: "EN".to_string(),
-            pack: "en-es-it-pt.tzf.gz".to_string(),
-            duration_s: 9.4,
-            words: count_words(t256),
-            speed_x: 128,
-            cpu_ms: 62,
-            time_label: "16:58".to_string(),
-            date_group: "Today".to_string(),
-            pinned: false,
-        },
-        TranscriptItem {
-            id: 255,
-            title: "Verify encoderRotMatrix".to_string(),
-            text: "Verify encoderRotMatrix across all four orientations before tagging v0.4.0 release.".to_string(),
-            preview: "Verify encoderRotMatrix across all four orientations before tagging v0.4.0.".to_string(),
-            lang: "EN".to_string(),
-            pack: "en-es-it-pt.tzf.gz".to_string(),
-            duration_s: 6.2,
-            words: 11,
-            speed_x: 125,
-            cpu_ms: 48,
-            time_label: "16:41".to_string(),
-            date_group: "Today".to_string(),
-            pinned: true,
-        },
-        TranscriptItem {
-            id: 254,
-            title: "मीटिंग नोट्स पीडीएफ".to_string(),
-            text: "नमस्ते, आज शाम मीटिंग के लिए नोट्स तैयार कर लेना और पीडीएफ भेज देना।".to_string(),
-            preview: "नमस्ते, आज शाम मीटिंग के लिए नोट्स तैयार कर लेना और पीडीएफ भेज देना।".to_string(),
-            lang: "HI".to_string(),
-            pack: "hi-mr-ur.tzf.gz".to_string(),
-            duration_s: 5.8,
-            words: 14,
-            speed_x: 119,
-            cpu_ms: 49,
-            time_label: "15:19".to_string(),
-            date_group: "Today".to_string(),
-            pinned: false,
-        },
-        TranscriptItem {
-            id: 253,
-            title: "TinyASR 4 SIMD threads".to_string(),
-            text: "Switch TinyASR default thread count from two to four for faster first-token latency.".to_string(),
-            preview: "Switch TinyASR default thread count from 2 to 4 for faster first-token latency.".to_string(),
-            lang: "EN".to_string(),
-            pack: "en-es-it-pt.tzf.gz".to_string(),
-            duration_s: 4.1,
-            words: 14,
-            speed_x: 131,
-            cpu_ms: 32,
-            time_label: "14:07".to_string(),
-            date_group: "Today".to_string(),
-            pinned: false,
-        },
-    ]
-}
-
 pub fn load_history() -> Vec<TranscriptItem> {
     let path = history_path();
     if let Ok(raw) = fs::read_to_string(&path) {
@@ -195,7 +129,7 @@ pub fn load_history() -> Vec<TranscriptItem> {
             return items;
         }
     }
-    let items = seed_history();
+    let items: Vec<TranscriptItem> = Vec::new();
     save_history(&items);
     items
 }

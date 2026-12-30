@@ -12,12 +12,12 @@ const state = {
   historyTab: "all",
   modelsTab: "installed",
   traceTab: "timeline",
-  selectedId: 256,
+  selectedId: null,
   selectedChunk: 3,
   searchQuery: "",
   outputFormat: "SRT",
-  audioLevel: { rms_db: -18, peak_db: -9, level_01: 0.65, device_name: "Default Windows Device", mic_available: true, stream_active: false },
-  devices: ["Default Windows Device", "Microphone Array (Realtek Audio)"],
+  audioLevel: { rms_db: -60, peak_db: -60, level_01: 0, device_name: "Default Windows Device", mic_available: true, stream_active: false },
+  devices: ["Default Windows Device"],
   config: {
     recording_mode: "hold",
     selected_mic: "Default Windows Device",
@@ -40,91 +40,26 @@ const state = {
     hotkey_paste: "Ctrl+Shift+V"
   },
   capturingHotkey: null,
-  history: [
-    {
-      id: 256,
-      title: "J7LiteCam build note",
-      text: "J7LiteCam build note: test 40 Mbps in low light and keep noise reduction off for cleaner shadows tonight. Also confirm upright 16:9 output when holding the phone in landscape before pushing the release tag.",
-      preview: "J7LiteCam build note: test 40 Mbps in low light and keep noise reduction off...",
-      lang: "EN",
-      pack: "en-es-it-pt.tzf.gz",
-      duration_s: 9.4,
-      words: 34,
-      speed_x: 128,
-      cpu_ms: 62,
-      time_label: "16:58",
-      date_group: "Today",
-      pinned: false
-    },
-    {
-      id: 255,
-      title: "Verify encoderRotMatrix",
-      text: "Verify encoderRotMatrix across all four orientations before tagging v0.4.0 release.",
-      preview: "Verify encoderRotMatrix across all four orientations before tagging v0.4.0.",
-      lang: "EN",
-      pack: "en-es-it-pt.tzf.gz",
-      duration_s: 6.2,
-      words: 11,
-      speed_x: 125,
-      cpu_ms: 48,
-      time_label: "16:41",
-      date_group: "Today",
-      pinned: true
-    },
-    {
-      id: 254,
-      title: "मीटिंग नोट्स पीडीएफ",
-      text: "नमस्ते, आज शाम मीटिंग के लिए नोट्स तैयार कर लेना और पीडीएफ भेज देना।",
-      preview: "नमस्ते, आज शाम मीटिंग के लिए नोट्स तैयार कर लेना और पीडीएफ भेज देना।",
-      lang: "HI",
-      pack: "hi-mr-ur.tzf.gz",
-      duration_s: 5.8,
-      words: 14,
-      speed_x: 119,
-      cpu_ms: 49,
-      time_label: "15:19",
-      date_group: "Today",
-      pinned: false
-    },
-    {
-      id: 253,
-      title: "TinyASR 4 SIMD threads",
-      text: "Switch TinyASR default thread count from two to four for faster first-token latency.",
-      preview: "Switch TinyASR default thread count from 2 to 4 for faster first-token latency.",
-      lang: "EN",
-      pack: "en-es-it-pt.tzf.gz",
-      duration_s: 4.1,
-      words: 14,
-      speed_x: 131,
-      cpu_ms: 32,
-      time_label: "14:07",
-      date_group: "Today",
-      pinned: false
-    }
-  ],
+  history: [],
   models: [
-    { file: "en-es-it-pt.tzf.gz", languages: "English · Spanish · Italian · Portuguese", size_mb: 34.0, speed_label: "128× RT", role: "pack", installed: true },
-    { file: "hi-mr-ur.tzf.gz", languages: "Hindi · Marathi · Urdu", size_mb: 36.2, speed_label: "119× RT", role: "pack", installed: true },
-    { file: "tinylid.bin.gz", languages: "Language auto-detection (75 codes)", size_mb: 4.0, speed_label: "Instant", role: "lid", installed: true },
-    { file: "tinypar.tpar.gz", languages: "Punctuation & casing formatter", size_mb: 0.7, speed_label: "Instant", role: "par", installed: true },
+    { file: "en-es-it-pt.tzf.gz", languages: "English · Spanish · Italian · Portuguese", size_mb: 34.0, speed_label: "128× RT", role: "pack", installed: false },
+    { file: "hi-mr-ur.tzf.gz", languages: "Hindi · Marathi · Urdu", size_mb: 36.2, speed_label: "119× RT", role: "pack", installed: false },
+    { file: "tinylid.bin.gz", languages: "Language auto-detection (75 codes)", size_mb: 4.0, speed_label: "Instant", role: "lid", installed: false },
+    { file: "tinypar.tpar.gz", languages: "Punctuation & casing formatter", size_mb: 0.7, speed_label: "Instant", role: "par", installed: false },
     { file: "de-fr-nl-es.tzf.gz", languages: "German · French · Dutch · Spanish", size_mb: 35.4, speed_label: "124× RT", role: "pack", installed: false },
-    { file: "silero_vad.onnx.gz", languages: "Silero VAD speech segmentation", size_mb: 1.9, speed_label: "Instant", role: "vad", installed: true },
+    { file: "silero_vad.onnx.gz", languages: "Silero VAD speech segmentation", size_mb: 1.9, speed_label: "Instant", role: "vad", installed: false },
     { file: "nepali-small-q5_1.bin", languages: "Nepali (tuned Whisper Small · Apache 2.0 · GGML)", size_mb: 181.0, speed_label: "whisper.cpp", role: "whisper", installed: false },
     { file: "ggml-base-q5_1.bin", languages: "Nepali + 98 langs (Whisper Base · GGML)", size_mb: 57.0, speed_label: "whisper.cpp", role: "whisper", installed: false },
     { file: "ngo-nepali-asr-v3-q4_k.bin", languages: "Nepali (tuned Whisper Large-v3-Turbo · GGML)", size_mb: 848.1, speed_label: "whisper.cpp", role: "whisper", installed: false }
   ],
   downloads: {},
-  files: [
-    { name: "client_call_dec30.m4a", meta: "42:18 · Decoding 74% · 5s left", progress: 74, status: "decoding" },
-    { name: "j7litecam_field_test.mp4", meta: "06:44 · Complete · 129× RT", progress: 100, status: "done" },
-    { name: "voice_memo_idea.wav", meta: "01:12 · Queued", progress: 0, status: "queued" }
-  ],
+  files: [],
   stats: {
-    instruction_set: "AVX2 + FMA",
-    ram_used_mb: 42.0,
+    instruction_set: "CPU",
+    ram_used_mb: 3.8,
     ram_total_mb: 128.0,
-    sys_mb: 3.8, vad_mb: 1.6, buf_mb: 2.6, weights_mb: 34.0, free_mb: 86.0,
-    cpu_total_ms: 62, vad_ms: 4, decode_ms: 49, punct_ms: 5, paste_ms: 4, speed_x: 128
+    sys_mb: 3.8, vad_mb: 0.0, buf_mb: 0.0, weights_mb: 0.0, free_mb: 124.2,
+    cpu_total_ms: 0, vad_ms: 0, decode_ms: 0, punct_ms: 0, paste_ms: 0, speed_x: 0
   },
   recording: false,
   recStartMs: 0,
@@ -284,9 +219,10 @@ function renderHome(el) {
   const last = state.history[0];
   const heights = [6, 12, 8, 4, 4, 10, 16, 22, 14, 18, 24, 12, 6, 4, 10, 18, 22, 14, 8, 12, 6, 4, 6, 10];
   const rowIcons = ["voice", "transcribe", "globe", "sparkles"];
+  const eyebrow = state.stats.speed_x > 0 ? `${state.stats.speed_x}× real-time` : "Local CPU";
   el.innerHTML = `
     <div class="panel hero-stage">
-      <span class="hero-eyebrow">${state.stats.speed_x}× real-time</span>
+      <span class="hero-eyebrow">${eyebrow}</span>
       <button class="mic-orb-wrap" id="heroMicBtn" title="Dictate">
         <span class="mic-orb-inner">${jellyIcon("mic", 28)}</span>
       </button>
@@ -304,11 +240,16 @@ function renderHome(el) {
 
     <div class="head-row">
       <span style="font-size:15px;font-weight:500">Recent</span>
-      <button class="link-btn" id="seeAllBtn">See all ${state.history.length} ${jellyIcon("arrow-right", 13)}</button>
+      ${state.history.length > 0 ? `<button class="link-btn" id="seeAllBtn">See all ${state.history.length} ${jellyIcon("arrow-right", 13)}</button>` : ""}
     </div>
 
     <div class="recent-list">
-      ${state.history.slice(0, 4).map((it, idx) => `
+      ${state.history.length === 0 ? `
+        <div class="panel" style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:36px 24px;text-align:center">
+          <div class="icon-tile" style="width:44px;height:44px;border-radius:22px">${jellyIcon("mic", 20)}</div>
+          <span style="font-size:14px;font-weight:500;color:var(--text-pri)">No dictations yet</span>
+        </div>
+      ` : state.history.slice(0, 4).map((it, idx) => `
         <div class="recent-row" data-open-id="${it.id}">
           <div class="recent-txt">
             ${jellyIcon(it.lang === "HI" ? "globe" : rowIcons[idx % rowIcons.length], 16)}
@@ -323,7 +264,8 @@ function renderHome(el) {
     </div>
   `;
   document.getElementById("heroMicBtn").onclick = () => startRecording();
-  document.getElementById("seeAllBtn").onclick = () => setView("history");
+  const seeAll = document.getElementById("seeAllBtn");
+  if (seeAll) seeAll.onclick = () => setView("history");
   const playBtn = document.getElementById("homePlayBtn");
   if (playBtn && last) playBtn.onclick = () => { state.selectedId = last.id; setView("history"); };
   el.querySelectorAll("[data-open-id]").forEach((row) => {
@@ -347,7 +289,13 @@ function renderHistory(el) {
       <div class="page-title">History</div>
       <input class="search-input" id="histSearch" placeholder="Search" value="${esc(state.searchQuery)}" />
     </div>
-    ${list.length === 0 ? `
+    ${state.history.length === 0 ? `
+      <div class="panel" style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;text-align:center">
+        <div class="icon-tile" style="width:52px;height:52px;border-radius:26px">${jellyIcon("mic", 22)}</div>
+        <span style="font-size:18px;font-weight:500">No dictations yet</span>
+        <button class="btn btn-accent" id="emptyStartRec">Start dictating</button>
+      </div>
+    ` : list.length === 0 ? `
       <div class="panel" style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;text-align:center">
         <div class="icon-tile" style="width:52px;height:52px;border-radius:26px">${jellyIcon("search-x", 24)}</div>
         <span style="font-size:18px;font-weight:500">No search results</span>
@@ -395,6 +343,8 @@ function renderHistory(el) {
   si.oninput = (e) => { state.searchQuery = e.target.value; render(); };
   const cs = document.getElementById("clearHistSearch");
   if (cs) cs.onclick = () => { state.searchQuery = ""; state.historyTab = "all"; render(); };
+  const esr = document.getElementById("emptyStartRec");
+  if (esr) esr.onclick = () => startRecording();
   el.querySelectorAll("[data-nid]").forEach((r) => {
     r.onclick = () => { state.selectedId = Number(r.dataset.nid); render(); };
   });
@@ -435,6 +385,18 @@ function renderHistory(el) {
 function renderTrace(el) {
   const active = state.history.find((i) => i.id === state.selectedId) || state.history[0];
   const st = state.stats;
+  if (!active) {
+    el.innerHTML = `
+      <div class="page-title">Trace</div>
+      <div class="panel" style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;text-align:center">
+        <div class="icon-tile" style="width:52px;height:52px;border-radius:26px">${jellyIcon("activity", 22)}</div>
+        <span style="font-size:18px;font-weight:500">No trace yet</span>
+        <button class="btn btn-accent" id="traceEmptyStart">Start dictating</button>
+      </div>
+    `;
+    document.getElementById("traceEmptyStart").onclick = () => startRecording();
+    return;
+  }
   if (state.traceTab === "json") {
     el.innerHTML = `<div class="panel" style="flex:1;overflow:auto"><pre class="mono" style="font-size:12px;line-height:1.6;color:var(--text-pri);user-select:text">${esc(JSON.stringify({ transcript: active, engine: st }, null, 2))}</pre></div>`;
     return;
@@ -634,6 +596,7 @@ function renderFiles(el) {
     <div class="head-row">
       <div class="page-title">File transcription</div>
       <button class="btn btn-primary" id="addFilesBtn">${jellyIcon("plus", 13)} Add files</button>
+      <input type="file" id="filePicker" multiple accept="audio/*,video/*" class="hidden" />
     </div>
     <div class="drop-zone" id="dropZone">
       <div class="icon-tile" style="width:52px;height:52px;border-radius:26px">${jellyIcon("upload", 22)}</div>
@@ -641,13 +604,17 @@ function renderFiles(el) {
       <span style="font-size:12px;color:var(--text-mut)">WAV · MP3 · M4A · OGG · FLAC · MP4</span>
     </div>
     <div class="head-row">
-      <span style="font-size:14px;font-weight:500;color:var(--text-sec)">Queue (${state.files.length} files)</span>
+      <span style="font-size:14px;font-weight:500;color:var(--text-sec)">Queue (${state.files.length})</span>
       <div class="seg-tabs">
         ${["TXT", "SRT", "VTT", "JSON"].map((f) => `<button class="seg-tab mono ${state.outputFormat === f ? "active" : ""}" style="font-size:12px;padding:0 12px" data-fmt="${f}">${f}</button>`).join("")}
       </div>
     </div>
     <div style="display:flex;flex-direction:column;gap:8px">
-      ${state.files.map((f, idx) => `
+      ${state.files.length === 0 ? `
+        <div class="panel" style="display:flex;justify-content:center;align-items:center;padding:28px 24px;color:var(--text-mut);font-size:13px">
+          No files in queue
+        </div>
+      ` : state.files.map((f, idx) => `
         <div class="panel" style="padding:16px 20px;display:flex;flex-direction:column;gap:8px">
           <div class="head-row">
             <div>
@@ -664,6 +631,7 @@ function renderFiles(el) {
     </div>
   `;
   const dz = document.getElementById("dropZone");
+  const fp = document.getElementById("filePicker");
   dz.ondragover = (e) => { e.preventDefault(); dz.classList.add("dragover"); };
   dz.ondragleave = () => dz.classList.remove("dragover");
   dz.ondrop = (e) => {
@@ -675,9 +643,12 @@ function renderFiles(el) {
     showToast("Added file(s) to queue");
     render();
   };
-  document.getElementById("addFilesBtn").onclick = () => {
-    state.files.push({ name: "recording_sample.wav", meta: "00:48 · Queued", progress: 0, status: "queued" });
-    showToast("Added recording_sample.wav");
+  document.getElementById("addFilesBtn").onclick = () => fp.click();
+  fp.onchange = (e) => {
+    for (const file of e.target.files) {
+      state.files.push({ name: file.name, meta: "Queued", progress: 0, status: "queued" });
+    }
+    if (e.target.files.length > 0) showToast(`Added ${e.target.files.length} file(s)`);
     render();
   };
   el.querySelectorAll("[data-fmt]").forEach((b) => b.onclick = () => { state.outputFormat = b.dataset.fmt; render(); });
