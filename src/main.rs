@@ -68,8 +68,8 @@ fn apply_vibrancy(window: &Window, reduce_transparency: bool) {
         if reduce_transparency {
             let _ = window_vibrancy::clear_acrylic(window);
             let _ = window_vibrancy::clear_blur(window);
-        } else if window_vibrancy::apply_acrylic(window, Some((10, 12, 16, 150))).is_err() {
-            let _ = window_vibrancy::apply_blur(window, Some((10, 12, 16, 165)));
+        } else if window_vibrancy::apply_acrylic(window, Some((246, 247, 249, 225))).is_err() {
+            let _ = window_vibrancy::apply_blur(window, Some((246, 247, 249, 235)));
         }
     }
     #[cfg(not(target_os = "windows"))]

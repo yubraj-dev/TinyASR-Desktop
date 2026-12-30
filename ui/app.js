@@ -16,7 +16,7 @@ const state = {
   selectedChunk: 3,
   searchQuery: "",
   outputFormat: "SRT",
-  audioLevel: { rms_db: -18, peak_db: -9, level_01: 0.65, device_name: "Default Windows Device", mic_available: true },
+  audioLevel: { rms_db: -18, peak_db: -9, level_01: 0.65, device_name: "Default Windows Device", mic_available: true, stream_active: false },
   devices: ["Default Windows Device", "Microphone Array (Realtek Audio)"],
   config: {
     recording_mode: "hold",
@@ -100,12 +100,12 @@ const state = {
     }
   ],
   models: [
-    { file: "en-es-it-pt.tzf.gz", languages: "English · Spanish · Italian · Portuguese", size_mb: 34.0, speed_label: "128× RT", role: "pack", color: "blue", installed: true },
-    { file: "hi-mr-ur.tzf.gz", languages: "Hindi · Marathi · Urdu", size_mb: 36.2, speed_label: "119× RT", role: "pack", color: "emerald", installed: true },
-    { file: "tinylid.bin.gz", languages: "Language auto-detection (75 codes)", size_mb: 4.0, speed_label: "Instant", role: "lid", color: "violet", installed: true },
-    { file: "tinypar.tpar.gz", languages: "Punctuation & paragraph formatter", size_mb: 0.7, speed_label: "Instant", role: "par", color: "amber", installed: true },
-    { file: "de-fr-nl-es.tzf.gz", languages: "German · French · Dutch · Spanish", size_mb: 35.4, speed_label: "124× RT", role: "pack", color: "cyan", installed: false },
-    { file: "silero_vad.onnx.gz", languages: "Silero VAD speech segmentation", size_mb: 1.9, speed_label: "Instant", role: "vad", color: "teal", installed: true }
+    { file: "en-es-it-pt.tzf.gz", languages: "English · Spanish · Italian · Portuguese", size_mb: 34.0, speed_label: "128× RT", role: "pack", installed: true },
+    { file: "hi-mr-ur.tzf.gz", languages: "Hindi · Marathi · Urdu", size_mb: 36.2, speed_label: "119× RT", role: "pack", installed: true },
+    { file: "tinylid.bin.gz", languages: "Language auto-detection (75 codes)", size_mb: 4.0, speed_label: "Instant", role: "lid", installed: true },
+    { file: "tinypar.tpar.gz", languages: "Punctuation & casing formatter", size_mb: 0.7, speed_label: "Instant", role: "par", installed: true },
+    { file: "de-fr-nl-es.tzf.gz", languages: "German · French · Dutch · Spanish", size_mb: 35.4, speed_label: "124× RT", role: "pack", installed: false },
+    { file: "silero_vad.onnx.gz", languages: "Silero VAD speech segmentation", size_mb: 1.9, speed_label: "Instant", role: "vad", installed: true }
   ],
   downloads: {},
   files: [
@@ -137,6 +137,11 @@ function hydrateJelly(root = document) {
   });
 }
 
+function updateEngineMeta() {
+  const el = document.getElementById("engineMeta");
+  if (el) el.textContent = `${Math.round(state.stats.ram_used_mb)} / ${Math.round(state.stats.ram_total_mb)} MB`;
+}
+
 function showToast(msg, undoItem = null) {
   const bar = document.getElementById("toastBar");
   const txt = document.getElementById("toastMsg");
@@ -162,6 +167,52 @@ function showModal(html) {
 }
 function closeModal() {
   document.getElementById("modalBackdrop").classList.add("hidden");
+}
+
+function showOnboardingModal() {
+  showModal(`
+    <div style="display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center">
+      <div class="brand-mark" style="width:48px;height:48px;border-radius:12px;background:var(--accent)">${jellyIcon("voice", 24)}</div>
+      <div style="font-size:24px;font-weight:500;letter-spacing:-0.02em">Set up TinyASR</div>
+      <div style="font-size:13px;color:var(--text-sec)">Pick a language pack to download. Runs locally on CPU (~42 MB RAM).</div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <div class="pack-row active">
+        <div>
+          <div style="font-size:13px;font-weight:500">en-es-it-pt.tzf.gz</div>
+          <div style="font-size:12px;color:var(--text-mut)">English · Spanish · Italian · Portuguese</div>
+        </div>
+        <span class="mono" style="font-size:12px;color:var(--text-sec)">34.0 MiB</span>
+      </div>
+      <div class="pack-row" style="background:var(--bg-raised)">
+        <div>
+          <div style="font-size:13px;font-weight:500">hi-mr-ur.tzf.gz</div>
+          <div style="font-size:12px;color:var(--text-mut)">Hindi · Marathi · Urdu</div>
+        </div>
+        <span class="mono" style="font-size:12px;color:var(--text-sec)">36.2 MiB</span>
+      </div>
+    </div>
+    <div class="hotkey-guide">
+      <span>Dictate <kbd class="keycap">Ctrl + Space</kbd></span>
+      <span>Lock <kbd class="keycap">Ctrl ×2</kbd></span>
+      <span>Cancel <kbd class="keycap">Esc</kbd></span>
+    </div>
+    <div style="display:flex;justify-content:space-between;gap:12px">
+      <button class="btn" id="obSkip">Skip for now</button>
+      <button class="btn btn-primary" id="obContinue">Download &amp; continue</button>
+    </div>
+  `);
+  document.getElementById("obSkip").onclick = () => {
+    state.config.onboarding_completed = true;
+    persistConfig();
+    closeModal();
+  };
+  document.getElementById("obContinue").onclick = () => {
+    state.config.onboarding_completed = true;
+    persistConfig();
+    closeModal();
+    triggerDownload("en-es-it-pt.tzf.gz", true);
+  };
 }
 
 function setView(view, push = true) {
@@ -191,7 +242,7 @@ function persistConfig() {
 function waveBars(heights, playedCount, activeColor, playheadColor) {
   return heights
     .map((h, i) => {
-      const bg = i === playedCount ? playheadColor : i < playedCount ? activeColor : "rgba(255,255,255,0.34)";
+      const bg = i === playedCount ? playheadColor : i < playedCount ? activeColor : "#D1D5DB";
       return `<span class="bar" style="height:${h}px;background:${bg}"></span>`;
     })
     .join("");
@@ -219,13 +270,7 @@ function renderTopbar() {
     </div>`;
     tc.querySelectorAll("[data-ttab]").forEach((b) => b.onclick = () => { state.traceTab = b.dataset.ttab; render(); });
   } else {
-    const labels = {
-      home: "Offline · Hold Ctrl + Space to dictate",
-      files: "Batch mode · 16 kHz local ffmpeg extraction",
-      audio: `Default input · ${state.audioLevel.device_name} · ${state.audioLevel.rms_db.toFixed(0)} dB`,
-      settings: "Saved locally · %APPDATA%\\TinyASR\\config.json"
-    };
-    tc.innerHTML = `<div class="status-pill">${esc(labels[state.view] || "TinyASR Desktop")}</div>`;
+    tc.innerHTML = "";
   }
 }
 
@@ -235,36 +280,32 @@ function renderHome(el) {
   const rowIcons = ["voice", "transcribe", "globe", "sparkles"];
   el.innerHTML = `
     <div class="panel hero-stage">
-      <div class="hero-glow-orange"></div>
-      <div class="hero-glow-lime"></div>
-      <span class="hero-eyebrow">Offline · ${state.stats.speed_x}× real-time · Zero cloud</span>
-      <button class="mic-orb-wrap" id="heroMicBtn" title="Hold or click to dictate">
-        <span class="mic-orb-inner">
-          ${jellyIcon("mic", 30)}
-        </span>
+      <span class="hero-eyebrow">${state.stats.speed_x}× real-time</span>
+      <button class="mic-orb-wrap" id="heroMicBtn" title="Dictate">
+        <span class="mic-orb-inner">${jellyIcon("mic", 28)}</span>
       </button>
-      <div class="hero-title">Hold Ctrl + Space to speak</div>
+      <div class="hero-title">Dictate</div>
       ${last ? `
       <div class="last-wrap">
-        <span class="last-label">Last dictation · #${last.id} · ${last.words} words</span>
+        <span class="last-label">#${last.id} · ${last.words} words</span>
         <div class="wave-pill">
-          <button class="play-orb" id="homePlayBtn" title="Preview">${jellyIcon("play", 18)}</button>
-          <div class="bars">${waveBars(heights, 13, "#FF8A5B", "#FF5722")}</div>
-          <span class="mono" style="font-size:11.5px;color:var(--text-sec)">0:0${Math.min(9, Math.round(last.duration_s))}</span>
+          <button class="play-orb" id="homePlayBtn" title="Preview">${jellyIcon("play", 16)}</button>
+          <div class="bars">${waveBars(heights, 13, "#18181B", "#D9480F")}</div>
+          <span class="mono" style="font-size:12px;color:var(--text-sec)">0:0${Math.min(9, Math.round(last.duration_s))}</span>
         </div>
       </div>` : ""}
     </div>
 
     <div class="head-row">
-      <strong style="font-size:15px">Recent dictations</strong>
-      <button class="btn" style="height:28px;font-size:12px" id="seeAllBtn">See all ${state.history.length} ${jellyIcon("arrow-right", 13)}</button>
+      <span style="font-size:15px;font-weight:500">Recent</span>
+      <button class="link-btn" id="seeAllBtn">See all ${state.history.length} ${jellyIcon("arrow-right", 13)}</button>
     </div>
 
     <div class="recent-list">
       ${state.history.slice(0, 4).map((it, idx) => `
-        <div class="recent-row ${idx === 0 ? "first" : ""}" data-open-id="${it.id}">
+        <div class="recent-row" data-open-id="${it.id}">
           <div class="recent-txt">
-            ${jellyIcon(it.lang === "HI" ? "globe" : rowIcons[idx % rowIcons.length], 15)}
+            ${jellyIcon(it.lang === "HI" ? "globe" : rowIcons[idx % rowIcons.length], 16)}
             <span>${esc(it.preview)}</span>
           </div>
           <div class="recent-meta">
@@ -298,14 +339,14 @@ function renderHistory(el) {
   el.innerHTML = `
     <div class="head-row">
       <div class="page-title">History</div>
-      <input class="search-input" id="histSearch" placeholder="Search transcripts..." value="${esc(state.searchQuery)}" />
+      <input class="search-input" id="histSearch" placeholder="Search" value="${esc(state.searchQuery)}" />
     </div>
     ${list.length === 0 ? `
-      <div class="panel" style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:14px;text-align:center">
-        <div class="icon-tile" style="width:58px;height:58px;border-radius:29px;background:rgba(59,130,246,0.18);border-color:rgba(59,130,246,0.55)">${jellyIcon("search-x", 28)}</div>
-        <strong style="font-size:18px">No search results</strong>
-        <p style="font-size:13px;color:var(--text-sec);max-width:340px">No local transcripts match "${esc(state.searchQuery)}". Try fewer keywords or clear active filters.</p>
-        <button class="btn btn-blue" id="clearHistSearch">Clear search</button>
+      <div class="panel" style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;text-align:center">
+        <div class="icon-tile" style="width:52px;height:52px;border-radius:26px">${jellyIcon("search-x", 24)}</div>
+        <span style="font-size:18px;font-weight:500">No search results</span>
+        <p style="font-size:13px;color:var(--text-sec);max-width:320px">No transcripts match "${esc(state.searchQuery)}".</p>
+        <button class="btn btn-primary" id="clearHistSearch">Clear search</button>
       </div>
     ` : `
     <div class="split">
@@ -323,23 +364,22 @@ function renderHistory(el) {
       <div class="panel reading-pane">
         <div style="display:flex;flex-direction:column;gap:16px">
           <div class="head-row">
-            <span class="mono" style="font-size:11px;color:var(--text-mut)">#${active.id} · ${active.date_group}, ${active.time_label} · ${active.words} words · ${active.speed_x}× RT</span>
-            <button class="btn" style="height:28px;padding:0 10px;font-size:12px" id="pinBtn">${active.pinned ? `${jellyIcon("bookmark", 13)} Pinned` : `${jellyIcon("bookmark", 13, "j-muted")} Pin`}</button>
+            <span class="mono" style="font-size:12px;color:var(--text-mut)">#${active.id} · ${active.date_group}, ${active.time_label} · ${active.words} words · ${active.speed_x}× RT</span>
+            <button class="btn" id="pinBtn">${active.pinned ? `${jellyIcon("bookmark", 14)} Pinned` : `${jellyIcon("bookmark", 14, "j-muted")} Pin`}</button>
           </div>
-          <div style="font-size:22px;font-weight:600;letter-spacing:-0.02em">${esc(active.title)}</div>
+          <div style="font-size:20px;font-weight:500;letter-spacing:-0.015em">${esc(active.title)}</div>
           <div class="reading-body">${esc(active.text)}</div>
           <div class="wave-pill" style="width:100%">
-            <button class="play-orb" id="clipPlayBtn">${jellyIcon("play", 18)}</button>
-            <div class="bars">${waveBars(ch, 10, "#60A5FA", "#FF5722")}</div>
-            <span class="mono" style="font-size:11px;color:var(--text-sec)">03.6 / ${active.duration_s.toFixed(1)}</span>
+            <button class="play-orb dark" id="clipPlayBtn">${jellyIcon("play", 16)}</button>
+            <div class="bars">${waveBars(ch, 10, "#18181B", "#D9480F")}</div>
+            <span class="mono" style="font-size:12px;color:var(--text-sec)">03.6 / ${active.duration_s.toFixed(1)}</span>
           </div>
         </div>
         <div class="head-row">
-          <button class="btn" id="delBtn">Delete</button>
+          <button class="btn btn-del" id="delBtn">${jellyIcon("trash", 14)} Delete</button>
           <div style="display:flex;gap:8px">
-            <button class="btn" id="traceBtn">Inspect Trace</button>
-            <button class="btn" id="copyBtn">Copy</button>
-            <button class="btn btn-lime" id="pasteBtn">${jellyIcon("check", 14)} Paste at cursor</button>
+            <button class="btn" id="traceBtn">${jellyIcon("activity", 14)} Inspect Trace</button>
+            <button class="btn btn-primary" id="pasteBtn">${jellyIcon("check", 14)} Paste at cursor</button>
           </div>
         </div>
       </div>
@@ -358,11 +398,6 @@ function renderHistory(el) {
       send("toggle_pin", { id: active.id });
       render();
     };
-    document.getElementById("copyBtn").onclick = () => {
-      send("copy_text", { text: active.text });
-      navigator.clipboard?.writeText(active.text).catch(() => {});
-      showToast("Copied to clipboard");
-    };
     document.getElementById("pasteBtn").onclick = () => {
       send("paste_text", { text: active.text });
       showToast("Pasted at cursor");
@@ -371,10 +406,10 @@ function renderHistory(el) {
     document.getElementById("clipPlayBtn").onclick = () => showToast(`Playing #${active.id} (${active.duration_s.toFixed(1)}s)`);
     document.getElementById("delBtn").onclick = () => {
       showModal(`
-        <strong style="font-size:18px">Delete dictation #${active.id}?</strong>
-        <p style="font-size:13px;color:var(--text-sec);line-height:1.5">Removes the local audio clip and transcript permanently. Undo stays available for 5 seconds.</p>
-        <div style="display:flex;gap:10px">
-          <button class="btn btn-amber" style="flex:1" id="confirmDelBtn">Delete permanently</button>
+        <div style="font-size:18px;font-weight:500">Delete dictation #${active.id}?</div>
+        <p style="font-size:13px;color:var(--text-sec);line-height:1.5">Deletes audio clip and transcript permanently.</p>
+        <div style="display:flex;gap:12px">
+          <button class="btn btn-danger" style="flex:1" id="confirmDelBtn">Delete permanently</button>
           <button class="btn" style="flex:1" id="cancelDelBtn">Cancel</button>
         </div>
       `);
@@ -395,100 +430,97 @@ function renderTrace(el) {
   const active = state.history.find((i) => i.id === state.selectedId) || state.history[0];
   const st = state.stats;
   if (state.traceTab === "json") {
-    el.innerHTML = `<div class="panel" style="flex:1;overflow:auto"><pre class="mono" style="font-size:12px;line-height:1.6;color:#E2E8F0;user-select:text">${esc(JSON.stringify({ transcript: active, engine: st }, null, 2))}</pre></div>`;
+    el.innerHTML = `<div class="panel" style="flex:1;overflow:auto"><pre class="mono" style="font-size:12px;line-height:1.6;color:var(--text-pri);user-select:text">${esc(JSON.stringify({ transcript: active, engine: st }, null, 2))}</pre></div>`;
     return;
   }
   const dots = Array.from({ length: 96 }, (_, i) => {
-    const col = i < 3 ? "#A78BFA" : i < 5 ? "#34D399" : i < 7 ? "#FBBF24" : i < 32 ? "#60A5FA" : "rgba(255,255,255,0.12)";
+    const col = i < 3 ? "#7C3AED" : i < 5 ? "#16A34A" : i < 7 ? "#D97706" : i < 32 ? "#2563EB" : "#E5E7EB";
     return `<div class="mem-dot" style="background:${col}"></div>`;
   }).join("");
 
   el.innerHTML = `
     <div class="head-row">
       <div>
-        <div class="page-title">Dictation trace #${active.id} (Advanced)</div>
-        <div class="page-sub">${active.duration_s.toFixed(1)}s audio · ${active.words} words · ${st.cpu_total_ms} ms total CPU processing · ${st.speed_x}× real-time</div>
+        <div class="page-title">Dictation trace #${active.id}</div>
+        <div class="page-sub">${active.duration_s.toFixed(1)}s · ${active.words} words · ${st.cpu_total_ms} ms · ${st.speed_x}× RT</div>
       </div>
       <div style="display:flex;gap:8px">
         <button class="btn" id="traceReplayBtn">${jellyIcon("play", 14)} Replay</button>
-        <button class="btn" id="traceExportBtn">Export JSON</button>
+        <button class="btn" id="traceExportBtn">${jellyIcon("arrow-right", 14)} Export</button>
       </div>
     </div>
 
     <div class="panel timeline-card">
       <div class="head-row">
-        <span class="mono" style="font-size:10px;color:var(--text-sec)">AUDIO TIMELINE (0.0s – ${active.duration_s.toFixed(1)}s recording)</span>
-        <span class="mono" style="font-size:10px;color:#C4B5FD">Selected: Chunk #0${state.selectedChunk} · INT4 Decode (${st.decode_ms} ms)</span>
+        <span class="mono" style="font-size:12px;color:var(--text-sec)">Audio timeline</span>
+        <span class="mono" style="font-size:12px;color:var(--text-sec)">Selected: Chunk #0${state.selectedChunk} · INT4 Decode (${st.decode_ms} ms)</span>
       </div>
-      <div class="lane"><span style="font-size:12px;color:var(--text-sec)">VAD speech</span>
+      <div class="lane"><span style="font-size:13px;color:var(--text-sec)">VAD speech</span>
         <div class="lane-track">
           <div class="span blue" style="left:0%;width:26%">Speech · 2.4s</div>
           <div class="span blue" style="left:30%;width:29%">Speech · 2.8s</div>
           <div class="span blue" style="left:63%;width:26%">Speech · 2.5s</div>
         </div>
       </div>
-      <div class="lane"><span style="font-size:12px;color:var(--text-sec)">Silence</span>
+      <div class="lane"><span style="font-size:13px;color:var(--text-sec)">Silence</span>
         <div class="lane-track">
           <div class="span red" style="left:26%;width:4%"></div>
           <div class="span red" style="left:59%;width:4%"></div>
           <div class="span red" style="left:89%;width:9%">0.7s</div>
         </div>
       </div>
-      <div class="lane"><span style="font-size:12px;color:var(--text-sec)">Decode &amp; Paste</span>
+      <div class="lane"><span style="font-size:13px;color:var(--text-sec)">Decode &amp; Paste</span>
         <div class="lane-track">
           <div class="span violet" style="left:14%;width:14%" data-chunk="1">Chunk #01</div>
-          <div class="span violet" style="left:45%;width:15%;gap:5px" data-chunk="3">Chunk #03 ${jellyIcon("sparkles", 11)}</div>
+          <div class="span violet" style="left:45%;width:15%" data-chunk="3">Chunk #03</div>
           <div class="span emerald" style="left:89%;width:10%">Paste</div>
         </div>
       </div>
       <div class="proc-strip">
-        <span class="mono" style="font-size:9.5px">PROCESSING TIME (actual CPU work: ${st.cpu_total_ms} ms total)</span>
+        <span class="mono" style="font-size:12px;color:var(--text-pri)">CPU time · ${st.cpu_total_ms} ms</span>
         <div class="proc-bar">
-          <div style="width:6%;background:#60A5FA"></div>
-          <div style="width:79%;background:#A78BFA"></div>
-          <div style="width:8%;background:#FBBF24"></div>
-          <div style="width:7%;background:#34D399"></div>
+          <div style="width:6%;background:#2563EB"></div>
+          <div style="width:79%;background:#7C3AED"></div>
+          <div style="width:8%;background:#D97706"></div>
+          <div style="width:7%;background:#16A34A"></div>
         </div>
-        <span class="mono" style="font-size:9.5px;color:var(--text-sec)">VAD ${st.vad_ms}ms · Decode ${st.decode_ms}ms · Punct ${st.punct_ms}ms · Paste ${st.paste_ms}ms</span>
+        <span class="mono" style="font-size:12px;color:var(--text-mut)">VAD ${st.vad_ms} · Decode ${st.decode_ms} · Punct ${st.punct_ms} · Paste ${st.paste_ms} ms</span>
       </div>
     </div>
 
     <div class="split">
-      <div class="panel" style="flex:1;display:flex;flex-direction:column;justify-content:space-between">
-        <div class="head-row">
-          <strong style="font-size:14.5px">Engine stats</strong>
-          <span class="mono" style="font-size:9.5px;color:var(--text-mut)">Computed locally</span>
-        </div>
+      <div class="panel" style="flex:1;display:flex;flex-direction:column;justify-content:space-between;gap:16px">
+        <span style="font-size:15px;font-weight:500">Engine stats</span>
         <div class="kpi-grid">
-          <div><div class="kpi-label">CPU total</div><div class="kpi-val" style="color:#60A5FA">${st.cpu_total_ms} ms</div></div>
-          <div><div class="kpi-label">Speed</div><div class="kpi-val" style="color:var(--lime)">${st.speed_x}× RT</div></div>
+          <div><div class="kpi-label">CPU total</div><div class="kpi-val">${st.cpu_total_ms} ms</div></div>
+          <div><div class="kpi-label">Speed</div><div class="kpi-val">${st.speed_x}× RT</div></div>
           <div><div class="kpi-label">Output</div><div class="kpi-val">${active.words} words</div></div>
           <div><div class="kpi-label">Model pack</div><div class="kpi-val">34.0 MiB</div></div>
         </div>
-        <div class="progress-track" style="height:8px;display:flex;gap:3px;background:rgba(255,255,255,0.1)">
-          <div style="width:60%;background:#60A5FA;border-radius:4px"></div>
-          <div style="width:12%;background:#A78BFA;border-radius:4px"></div>
-          <div style="width:8%;background:#FBBF24;border-radius:4px"></div>
+        <div class="progress-track" style="height:8px;display:flex;gap:3px;background:#E5E7EB">
+          <div style="width:60%;background:#2563EB;border-radius:4px"></div>
+          <div style="width:12%;background:#7C3AED;border-radius:4px"></div>
+          <div style="width:8%;background:#D97706;border-radius:4px"></div>
         </div>
-        <div style="font-size:11.5px;color:var(--text-sec)">Chunk #0${state.selectedChunk} inspector: ${state.config.worker_threads} SIMD threads (${st.instruction_set}) · 100% offline</div>
+        <div style="font-size:12px;color:var(--text-mut)">Chunk #0${state.selectedChunk} · ${state.config.worker_threads} threads</div>
       </div>
 
-      <div class="panel" style="width:390px;display:flex;flex-direction:column;justify-content:space-between;gap:12px">
+      <div class="panel" style="width:420px;display:flex;flex-direction:column;justify-content:space-between;gap:12px">
         <div class="head-row">
-          <strong style="font-size:14.5px">Memory window</strong>
-          <span class="mono" style="font-size:11px;color:var(--text-sec)">${st.ram_used_mb.toFixed(1)} / ${st.ram_total_mb.toFixed(0)} MB</span>
+          <span style="font-size:15px;font-weight:500">Memory window</span>
+          <span class="mono" style="font-size:12px;color:var(--text-sec)">${st.ram_used_mb.toFixed(1)} / ${st.ram_total_mb.toFixed(0)} MB</span>
         </div>
         <div class="mem-grid">${dots}</div>
         <div class="legend">
-          <span><i style="background:#A78BFA"></i>Sys 3.8M</span>
-          <span><i style="background:#34D399"></i>VAD 1.6M</span>
-          <span><i style="background:#FBBF24"></i>Buf 2.6M</span>
-          <span><i style="background:#60A5FA"></i>Wts 34M</span>
-          <span><i style="background:rgba(255,255,255,0.28)"></i>Free 86M</span>
+          <span><i style="background:#7C3AED"></i>Sys 3.8M</span>
+          <span><i style="background:#16A34A"></i>VAD 1.6M</span>
+          <span><i style="background:#D97706"></i>Buf 2.6M</span>
+          <span><i style="background:#2563EB"></i>Wts 34M</span>
+          <span><i style="background:#D1D5DB"></i>Free 86M</span>
         </div>
         <div class="head-row">
-          <span style="font-size:11.5px;color:var(--text-mut)">Soft limit at ${state.config.soft_ram_limit_mb} MB</span>
-          <button class="btn" style="height:28px;font-size:11.5px" id="clearCacheBtn">Clear cache</button>
+          <span style="font-size:12px;color:var(--text-mut)">Limit ${state.config.soft_ram_limit_mb} MB</span>
+          <button class="btn" id="clearCacheBtn">Clear cache</button>
         </div>
       </div>
     </div>
@@ -503,14 +535,6 @@ function renderTrace(el) {
 }
 
 function renderModels(el) {
-  const palette = {
-    blue: ["#3B82F6", "rgba(59,130,246,0.2)", "rgba(59,130,246,0.55)"],
-    emerald: ["#10B981", "rgba(16,185,129,0.2)", "rgba(16,185,129,0.55)"],
-    violet: ["#8B5CF6", "rgba(139,92,246,0.2)", "rgba(139,92,246,0.55)"],
-    amber: ["#F5A623", "rgba(245,166,35,0.2)", "rgba(245,166,35,0.55)"],
-    cyan: ["#06B6D4", "rgba(6,182,212,0.2)", "rgba(6,182,212,0.55)"],
-    teal: ["#14B8A6", "rgba(20,184,166,0.2)", "rgba(20,184,166,0.55)"]
-  };
   const shown = state.modelsTab === "installed"
     ? state.models.filter((m) => m.installed)
     : state.models.filter((m) => !m.installed);
@@ -520,42 +544,41 @@ function renderModels(el) {
     <div class="head-row">
       <div>
         <div class="page-title">Models &amp; packs</div>
-        <div class="page-sub">${totalMb.toFixed(1)} MiB stored locally · INT4 Zipformer runs fully offline on CPU</div>
+        <div class="page-sub">${totalMb.toFixed(1)} MiB installed</div>
       </div>
       <button class="btn" id="importPackBtn">${jellyIcon("upload", 14)} Import .tzf.gz</button>
     </div>
 
-    <div class="panel" style="padding:10px 12px;display:flex;flex-direction:column;gap:4px">
+    <div class="panel" style="padding:12px;display:flex;flex-direction:column;gap:4px">
       ${shown.map((m) => {
-        const [fg, bg, br] = palette[m.color] || palette.blue;
         const isAct = m.file === state.config.active_pack;
         const dl = state.downloads[m.file];
         return `
         <div class="pack-row ${isAct ? "active" : ""}">
-          <div style="display:flex;align-items:center;gap:14px">
-            <div class="icon-tile" style="background:${bg};border-color:${br}">${jellyIcon(m.role === "lid" ? "sparkles" : m.role === "par" ? "type" : m.role === "vad" ? "activity" : "globe", 19)}</div>
+          <div style="display:flex;align-items:center;gap:12px">
+            <div class="icon-tile">${jellyIcon(m.role === "lid" ? "sparkles" : m.role === "par" ? "type" : m.role === "vad" ? "activity" : "globe", 18)}</div>
             <div>
-              <div style="font-size:13.5px;font-weight:600">${esc(m.file)}</div>
+              <div style="font-size:13px;font-weight:500">${esc(m.file)}</div>
               <div style="font-size:12px;color:var(--text-mut)">${esc(m.languages)}</div>
             </div>
           </div>
-          <div style="display:flex;align-items:center;gap:14px">
-            <span class="mono" style="font-size:11px;color:var(--text-sec)">${m.size_mb.toFixed(1)} MiB · ${m.speed_label}</span>
-            ${dl ? `<span class="mono" style="color:#60A5FA;font-size:11px">${dl.pct}%</span>` :
+          <div style="display:flex;align-items:center;gap:16px">
+            <span class="mono" style="font-size:12px;color:var(--text-sec)">${m.size_mb.toFixed(1)} MiB · ${m.speed_label}</span>
+            ${dl ? `<span class="mono" style="font-size:12px;color:var(--text-pri)">${dl.pct}%</span>` :
               m.installed
                 ? (m.role === "pack"
-                    ? `<button class="btn ${isAct ? "btn-lime" : ""}" style="height:28px;font-size:11.5px" data-use="${m.file}">${isAct ? "Active" : "Set active"}</button>`
-                    : `<span style="color:${fg};font-size:12px;font-weight:600">Loaded</span>`)
-                : `<button class="btn btn-blue" style="height:28px;font-size:11.5px" data-dl="${m.file}">Download</button>`}
+                    ? `<button class="btn ${isAct ? "btn-primary" : ""}" data-use="${m.file}">${isAct ? "Active" : "Set active"}</button>`
+                    : `<span style="color:var(--text-sec);font-size:12px;font-weight:500">Loaded</span>`)
+                : `<button class="btn btn-primary" data-dl="${m.file}">Download</button>`}
           </div>
         </div>
-        ${dl ? `<div style="padding:0 14px 8px"><div class="progress-track"><div class="progress-fill" style="width:${dl.pct}%"></div></div></div>` : ""}`;
+        ${dl ? `<div style="padding:0 16px 8px"><div class="progress-track"><div class="progress-fill" style="width:${dl.pct}%"></div></div></div>` : ""}`;
       }).join("")}
     </div>
 
-    <div class="panel" style="display:flex;align-items:center;gap:12px;padding:13px 16px;background:rgba(139,92,246,0.13);border-color:rgba(139,92,246,0.45)">
-      ${jellyIcon("info", 18)}
-      <span style="font-size:12px;color:var(--text-sec)">Nepali (ne) isn't in TinyASR yet. Optional <strong>whisper.cpp</strong> fallback requires a one-time <strong>~75–142 MB</strong> download.</span>
+    <div class="panel" style="display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--bg-raised)">
+      ${jellyIcon("info", 16)}
+      <span style="font-size:12px;color:var(--text-sec)">Nepali uses whisper.cpp (~75–142 MB)</span>
     </div>
   `;
   document.getElementById("importPackBtn").onclick = () => showToast("Drop a .tzf.gz file into %APPDATA%\\TinyASR\\models\\");
@@ -570,10 +593,10 @@ function renderModels(el) {
 function triggerDownload(file, allowOnce) {
   if (state.config.strict_offline_mode && !allowOnce) {
     showModal(`
-      <strong style="font-size:18px">Strict offline mode is on</strong>
-      <p style="font-size:13px;color:var(--text-sec);line-height:1.5">Allow a one-time download for <strong>${esc(file)}</strong> from Hugging Face or keep all traffic blocked?</p>
-      <div style="display:flex;gap:10px">
-        <button class="btn btn-violet" style="flex:1" id="dlOnceBtn">Download once</button>
+      <div style="font-size:18px;font-weight:500">Strict offline mode is on</div>
+      <p style="font-size:13px;color:var(--text-sec);line-height:1.5">Allow ${esc(file)} download?</p>
+      <div style="display:flex;gap:12px">
+        <button class="btn btn-primary" style="flex:1" id="dlOnceBtn">Download once</button>
         <button class="btn" style="flex:1" id="stayOffBtn">Stay offline</button>
       </div>
     `);
@@ -593,7 +616,7 @@ function triggerDownload(file, allowOnce) {
         delete state.downloads[file];
         const m = state.models.find((x) => x.file === file);
         if (m) m.installed = true;
-        showToast(`Downloaded & verified ${file}`);
+        showToast(`Verified ${file}`);
       }
       render();
     }, 300);
@@ -604,32 +627,32 @@ function renderFiles(el) {
   el.innerHTML = `
     <div class="head-row">
       <div class="page-title">File transcription</div>
-      <button class="btn btn-lime" id="addFilesBtn">${jellyIcon("plus", 13)} Add files</button>
+      <button class="btn btn-primary" id="addFilesBtn">${jellyIcon("plus", 13)} Add files</button>
     </div>
     <div class="drop-zone" id="dropZone">
-      <div class="icon-tile" style="width:60px;height:60px;border-radius:30px;background:rgba(255,87,34,0.2);border-color:rgba(255,112,67,0.65)">${jellyIcon("upload", 26)}</div>
-      <strong style="font-size:18px">Drop audio or video to transcribe</strong>
-      <span style="font-size:12.5px;color:var(--text-sec)">WAV · MP3 · M4A · OGG · FLAC · MP4 — runs 100% offline</span>
+      <div class="icon-tile" style="width:52px;height:52px;border-radius:26px">${jellyIcon("upload", 22)}</div>
+      <span style="font-size:16px;font-weight:500">Drop files</span>
+      <span style="font-size:12px;color:var(--text-mut)">WAV · MP3 · M4A · OGG · FLAC · MP4</span>
     </div>
     <div class="head-row">
       <span style="font-size:14px;font-weight:500;color:var(--text-sec)">Queue (${state.files.length} files)</span>
-      <div class="seg-tabs" style="height:30px">
-        ${["TXT", "SRT", "VTT", "JSON"].map((f) => `<button class="seg-tab mono ${state.outputFormat === f ? "active" : ""}" style="font-size:10.5px;padding:0 11px" data-fmt="${f}">${f}</button>`).join("")}
+      <div class="seg-tabs">
+        ${["TXT", "SRT", "VTT", "JSON"].map((f) => `<button class="seg-tab mono ${state.outputFormat === f ? "active" : ""}" style="font-size:12px;padding:0 12px" data-fmt="${f}">${f}</button>`).join("")}
       </div>
     </div>
-    <div style="display:flex;flex-direction:column;gap:10px">
+    <div style="display:flex;flex-direction:column;gap:8px">
       ${state.files.map((f, idx) => `
-        <div class="panel" style="padding:14px 18px;display:flex;flex-direction:column;gap:9px;${f.status === "decoding" ? "border-color:rgba(59,130,246,0.55)" : ""}">
+        <div class="panel" style="padding:16px 20px;display:flex;flex-direction:column;gap:8px">
           <div class="head-row">
             <div>
-              <div style="font-size:13.5px;font-weight:600">${esc(f.name)}</div>
-              <div style="font-size:11.5px;color:var(--text-sec)">${esc(f.meta)}</div>
+              <div style="font-size:13px;font-weight:500">${esc(f.name)}</div>
+              <div style="font-size:12px;color:var(--text-mut)">${esc(f.meta)}</div>
             </div>
-            <button class="btn ${f.status === "done" ? "btn-emerald" : ""}" style="height:30px;font-size:12px" data-fidx="${idx}">
+            <button class="btn ${f.status === "done" ? "btn-primary" : ""}" data-fidx="${idx}">
               ${f.status === "done" ? `Export ${state.outputFormat}` : f.status === "decoding" ? "Pause" : "Remove"}
             </button>
           </div>
-          ${f.status === "decoding" ? `<div class="progress-track"><div class="progress-fill" style="width:${f.progress}%;background:linear-gradient(90deg,#3B82F6,#8B5CF6)"></div></div>` : ""}
+          ${f.status === "decoding" ? `<div class="progress-track"><div class="progress-fill" style="width:${f.progress}%"></div></div>` : ""}
         </div>
       `).join("")}
     </div>
@@ -641,14 +664,14 @@ function renderFiles(el) {
     e.preventDefault();
     dz.classList.remove("dragover");
     for (const file of e.dataTransfer.files) {
-      state.files.push({ name: file.name, meta: "Queued · Ready to decode", progress: 0, status: "queued" });
+      state.files.push({ name: file.name, meta: "Queued", progress: 0, status: "queued" });
     }
     showToast("Added file(s) to queue");
     render();
   };
   document.getElementById("addFilesBtn").onclick = () => {
     state.files.push({ name: "recording_sample.wav", meta: "00:48 · Queued", progress: 0, status: "queued" });
-    showToast("Added recording_sample.wav to queue");
+    showToast("Added recording_sample.wav");
     render();
   };
   el.querySelectorAll("[data-fmt]").forEach((b) => b.onclick = () => { state.outputFormat = b.dataset.fmt; render(); });
@@ -664,66 +687,61 @@ function renderFiles(el) {
 
 function renderAudio(el) {
   const segCount = 40;
-  const activeSegs = Math.round(state.audioLevel.level_01 * segCount);
+  const activeSegs = state.audioLevel.stream_active ? Math.round(state.audioLevel.level_01 * segCount) : 0;
   const segsHtml = Array.from({ length: segCount }, (_, i) => {
-    let bg = "rgba(255,255,255,0.14)";
-    if (i < activeSegs) bg = i < 16 ? "#10B981" : i < 25 ? "#C6F432" : i < 31 ? "#F5A623" : "#FF5722";
+    let bg = "#E5E7EB";
+    if (i < activeSegs) bg = i < 16 ? "#16A34A" : i < 25 ? "#84CC16" : i < 31 ? "#D97706" : "#DC2626";
     return `<span class="db-seg" style="background:${bg}"></span>`;
   }).join("");
 
   el.innerHTML = `
     <div class="page-title">Audio &amp; microphone</div>
-    <div class="panel" style="display:flex;flex-direction:column;gap:14px">
+    <div class="panel" style="display:flex;flex-direction:column;gap:16px">
       <div class="head-row">
         <div style="display:flex;align-items:center;gap:12px">
-          <div class="icon-tile" style="width:40px;height:40px;border-radius:20px;background:rgba(255,87,34,0.22);border-color:rgba(255,112,67,0.65)">${jellyIcon("mic", 21)}</div>
+          <div class="icon-tile" style="width:40px;height:40px;border-radius:20px">${jellyIcon("mic", 20)}</div>
           <div>
-            <div style="font-size:14.5px;font-weight:600">${esc(state.audioLevel.device_name)}</div>
-            <div style="font-size:12px;color:var(--text-mut)">Default Windows device · 16 kHz mono PCM f32</div>
+            <div style="font-size:14px;font-weight:500">${esc(state.audioLevel.device_name)}</div>
+            <div style="font-size:12px;color:var(--text-mut)">16 kHz mono</div>
           </div>
         </div>
-        <select id="micSelect" class="btn" style="background:rgba(12,14,19,0.85);padding-right:10px">
+        <select id="micSelect" class="btn" style="padding-right:12px">
           ${state.devices.map((d) => `<option value="${esc(d)}" ${d === state.config.selected_mic ? "selected" : ""}>${esc(d)}</option>`).join("")}
         </select>
       </div>
       <div class="db-meter" id="dbMeter">${segsHtml}</div>
       <div class="head-row">
-        <span style="font-size:11.5px;color:var(--text-sec)" id="dbReadout">${state.audioLevel.stream_active ? `Live input level · ${state.audioLevel.rms_db.toFixed(0)} dB` : "Microphone idle — released when you leave Audio"}</span>
-        <span class="mono" style="font-size:10.5px;color:${state.audioLevel.stream_active ? "#6EE7B7" : "var(--text-mut)"}" id="peakReadout">${state.audioLevel.stream_active ? `Peak ${state.audioLevel.peak_db.toFixed(0)} dB` : "OFF"}</span>
+        <span style="font-size:12px;color:var(--text-sec)" id="dbReadout">${state.audioLevel.stream_active ? `Live input level · ${state.audioLevel.rms_db.toFixed(0)} dB` : "Mic idle"}</span>
+        <span class="mono" style="font-size:12px;color:var(--text-mut)" id="peakReadout">${state.audioLevel.stream_active ? `Peak ${state.audioLevel.peak_db.toFixed(0)} dB` : "Off"}</span>
       </div>
     </div>
 
     <div class="split">
       <div class="panel" style="flex:1;display:flex;flex-direction:column;gap:20px">
-        <strong style="font-size:15px">Silero VAD sensitivity</strong>
+        <span style="font-size:15px;font-weight:500">Silero VAD sensitivity</span>
         <div class="slider-row">
-          <div class="head-row"><span>Speech threshold</span><span class="mono" id="vadVal">${state.config.vad_threshold.toFixed(2)}</span></div>
+          <div class="head-row"><span style="font-size:13px">Speech threshold</span><span class="mono" style="font-size:12px;color:var(--text-sec)" id="vadVal">${state.config.vad_threshold.toFixed(2)}</span></div>
           <input type="range" min="0.1" max="0.95" step="0.05" value="${state.config.vad_threshold}" id="vadSlider" />
         </div>
         <div class="slider-row amber">
-          <div class="head-row"><span>Silence stop delay</span><span class="mono" id="silVal">${state.config.silence_delay_ms} ms</span></div>
+          <div class="head-row"><span style="font-size:13px">Silence stop delay</span><span class="mono" style="font-size:12px;color:var(--text-sec)" id="silVal">${state.config.silence_delay_ms} ms</span></div>
           <input type="range" min="250" max="1500" step="50" value="${state.config.silence_delay_ms}" id="silSlider" />
         </div>
         <div class="slider-row emerald">
-          <div class="head-row"><span>Software input gain</span><span class="mono" id="gainVal">+${state.config.input_gain_db.toFixed(1)} dB</span></div>
+          <div class="head-row"><span style="font-size:13px">Software input gain</span><span class="mono" style="font-size:12px;color:var(--text-sec)" id="gainVal">+${state.config.input_gain_db.toFixed(1)} dB</span></div>
           <input type="range" min="0" max="12" step="0.5" value="${state.config.input_gain_db}" id="gainSlider" />
         </div>
       </div>
 
       <div class="panel" style="flex:1;display:flex;flex-direction:column;gap:12px">
-        <strong style="font-size:15px">Recording mode</strong>
-        ${[["hold", "Hold to talk (default)", "Hold Ctrl+Space while speaking; release to paste"],
-           ["toggle", "Toggle lock", "Double-tap Ctrl to keep recording hands-free"],
-           ["continuous", "Continuous notes", "Stream live chunks into a doc"]]
-          .map(([k, t, d]) => `
+        <span style="font-size:15px;font-weight:500">Recording mode</span>
+        ${[["hold", "Hold to talk"], ["toggle", "Toggle lock"], ["continuous", "Continuous notes"]]
+          .map(([k, t]) => `
             <div class="mode-row ${state.config.recording_mode === k ? "active" : ""}" data-mode="${k}">
-              <div>
-                <div style="font-size:13.5px;font-weight:${state.config.recording_mode === k ? "600" : "400"}">${t}</div>
-                <div style="font-size:11.5px;color:var(--text-mut)">${d}</div>
-              </div>
-              <span>${state.config.recording_mode === k ? jellyIcon("check", 16) : ""}</span>
+              <span style="font-size:13px;font-weight:${state.config.recording_mode === k ? "500" : "400"}">${t}</span>
+              <span class="ico-ok">${state.config.recording_mode === k ? jellyIcon("check", 16) : ""}</span>
             </div>`).join("")}
-        <div class="toggle-row" style="margin-top:4px">
+        <div class="toggle-row" style="margin-top:8px">
           <span style="font-size:13px;color:var(--text-sec)">Subtle start &amp; stop chime</span>
           <div class="switch ${state.config.sound_cue ? "on" : ""}" id="chimeSwitch"><span class="switch-knob"></span></div>
         </div>
@@ -740,13 +758,13 @@ function renderAudio(el) {
 
 function renderSettings(el) {
   const toggles = [
-    ["auto_paste_on_release", "Auto-paste on release", "Preview first, paste at cursor when released"],
-    ["auto_punctuation", "Auto-punctuation (tinypar)", "Restore commas, periods & casing"],
-    ["auto_detect_language", "Auto-detect language (tinylid)", "Switch EN / HI packs automatically"],
-    ["reduce_transparency", "Reduce transparency", "Use solid dark surfaces for max legibility"],
-    ["strict_offline_mode", "Strict offline mode", "Block model downloads unless toggled off"],
-    ["show_trace_in_sidebar", "Show Trace in sidebar (Advanced)", "Expose latency & memory inspector"],
-    ["launch_at_login", "Launch at login", "Start quietly in Windows system tray"]
+    ["auto_paste_on_release", "Auto-paste on release"],
+    ["auto_punctuation", "Auto-punctuation (tinypar)"],
+    ["auto_detect_language", "Auto-detect language (tinylid)"],
+    ["reduce_transparency", "Reduce transparency"],
+    ["strict_offline_mode", "Strict offline mode"],
+    ["show_trace_in_sidebar", "Show Trace in sidebar"],
+    ["launch_at_login", "Launch at login"]
   ];
 
   el.innerHTML = `
@@ -754,36 +772,33 @@ function renderSettings(el) {
     <div class="split">
       <div style="flex:1;display:flex;flex-direction:column;gap:16px">
         <div class="panel" style="display:flex;flex-direction:column;gap:12px">
-          <strong style="font-size:14.5px;color:var(--amber)">Global hotkeys</strong>
-          <div class="head-row"><span>Hold to dictate</span><div style="display:flex;gap:5px"><span class="keycap amber">Ctrl</span><span class="keycap amber">Space</span></div></div>
-          <div class="head-row"><span>Toggle lock (hands-free)</span><div style="display:flex;gap:5px"><span class="keycap">Ctrl</span><span class="keycap">×2</span></div></div>
-          <div class="head-row"><span>Paste last transcript</span><div style="display:flex;gap:5px"><span class="keycap">Ctrl</span><span class="keycap">Shift</span><span class="keycap">V</span></div></div>
-          <div class="head-row"><span>Cancel recording</span><span class="keycap">Esc</span></div>
+          <span style="font-size:15px;font-weight:500;color:var(--text-sec)">Global hotkeys</span>
+          <div class="head-row"><span style="font-size:13px">Hold to dictate</span><div style="display:flex;gap:4px"><span class="keycap accent">Ctrl</span><span class="keycap accent">Space</span></div></div>
+          <div class="head-row"><span style="font-size:13px">Toggle lock</span><div style="display:flex;gap:4px"><span class="keycap">Ctrl</span><span class="keycap">×2</span></div></div>
+          <div class="head-row"><span style="font-size:13px">Paste last transcript</span><div style="display:flex;gap:4px"><span class="keycap">Ctrl</span><span class="keycap">Shift</span><span class="keycap">V</span></div></div>
+          <div class="head-row"><span style="font-size:13px">Cancel recording</span><span class="keycap">Esc</span></div>
         </div>
         <div class="panel" style="flex:1;display:flex;flex-direction:column;gap:12px">
-          <strong style="font-size:14.5px;color:var(--lime)">Rust engine</strong>
-          <div class="head-row"><span style="color:var(--text-sec)">Worker threads</span><span class="mono" style="color:var(--sky);font-size:11.5px">${state.config.worker_threads} SIMD threads</span></div>
-          <div class="head-row"><span style="color:var(--text-sec)">Soft memory limit</span><span class="mono" style="color:var(--sky);font-size:11.5px">${state.config.soft_ram_limit_mb} MB</span></div>
-          <div class="head-row"><span style="color:var(--text-sec)">Instruction set</span><span class="mono" style="color:var(--sky);font-size:11.5px">${esc(state.stats.instruction_set)}</span></div>
-          <div class="head-row"><span style="color:var(--text-sec)">Idle unload</span><span class="mono" style="color:var(--sky);font-size:11.5px">Stay warm</span></div>
+          <span style="font-size:15px;font-weight:500;color:var(--text-sec)">Rust engine</span>
+          <div class="head-row"><span style="font-size:13px;color:var(--text-sec)">Worker threads</span><span class="mono" style="font-size:12px">${state.config.worker_threads} SIMD threads</span></div>
+          <div class="head-row"><span style="font-size:13px;color:var(--text-sec)">Soft memory limit</span><span class="mono" style="font-size:12px">${state.config.soft_ram_limit_mb} MB</span></div>
+          <div class="head-row"><span style="font-size:13px;color:var(--text-sec)">Instruction set</span><span class="mono" style="font-size:12px">${esc(state.stats.instruction_set)}</span></div>
+          <div class="head-row"><span style="font-size:13px;color:var(--text-sec)">Idle unload</span><span class="mono" style="font-size:12px">Stay warm</span></div>
         </div>
       </div>
 
       <div class="panel" style="flex:1;display:flex;flex-direction:column;justify-content:space-between">
-        <div style="display:flex;flex-direction:column;gap:13px">
-          <strong style="font-size:14.5px">Behavior, accessibility &amp; privacy</strong>
-          ${toggles.map(([key, label, sub]) => `
+        <div style="display:flex;flex-direction:column;gap:16px">
+          <span style="font-size:15px;font-weight:500">Preferences</span>
+          ${toggles.map(([key, label]) => `
             <div class="toggle-row">
-              <div>
-                <div style="font-size:13px">${label}</div>
-                <div style="font-size:11.5px;color:var(--text-mut)">${sub}</div>
-              </div>
+              <span style="font-size:13px">${label}</span>
               <div class="switch ${state.config[key] ? "on" : ""}" data-tkey="${key}"><span class="switch-knob"></span></div>
             </div>`).join("")}
         </div>
-        <div class="head-row" style="border-top:1px solid var(--border-soft);padding-top:10px;margin-top:12px">
-          <span style="font-size:11.5px;color:var(--text-mut)">TinyASR Desktop v0.1.0 · Apache 2.0</span>
-          <span class="mono" style="font-size:10px;color:var(--lime)">Zero telemetry</span>
+        <div class="head-row" style="border-top:1px solid var(--border-card);padding-top:12px;margin-top:16px">
+          <span style="font-size:12px;color:var(--text-mut)">TinyASR Desktop v0.1.0 · Apache 2.0</span>
+          <span class="mono" style="font-size:12px;color:var(--text-sec)">Zero telemetry</span>
         </div>
       </div>
     </div>
@@ -799,6 +814,7 @@ function renderSettings(el) {
 }
 
 function render() {
+  updateEngineMeta();
   renderTopbar();
   const el = document.getElementById("viewContainer");
   if (state.view === "home") renderHome(el);
@@ -815,21 +831,26 @@ function startRecording() {
   state.recording = true;
   state.recStartMs = Date.now();
   document.getElementById("liveOverlay").classList.remove("hidden");
-  document.getElementById("loText").textContent = "Listening… speak naturally and release Ctrl+Space to paste.";
-  const wave = document.getElementById("loWave");
+  document.getElementById("loText").textContent = "Listening…";
+  const bars = document.querySelectorAll("#loWave .bar");
+  const arc = document.getElementById("recArcPath");
+  const maxSec = 60;
   const updateWave = () => {
-    const secs = Math.floor((Date.now() - state.recStartMs) / 1000);
-    document.getElementById("loTime").textContent = `0:${String(secs).padStart(2, "0")} · ${state.config.active_pack.startsWith("hi-") ? "HI" : "EN"}`;
-    const lvl = state.audioLevel.level_01 || 0.4;
-    wave.innerHTML = Array.from({ length: 16 }, (_, i) => {
-      const h = Math.max(4, Math.min(20, Math.round((Math.sin(Date.now() / 120 + i) * 0.5 + 0.5) * 18 * (0.4 + lvl))));
-      const bg = i % 2 === 0 ? "#FF5722" : "#F5A623";
-      return `<span class="bar" style="height:${h}px;background:${bg}"></span>`;
-    }).join("");
+    const elapsed = (Date.now() - state.recStartMs) / 1000;
+    const pct = Math.min(1, Math.max(0.08, elapsed / maxSec));
+    if (arc) arc.style.strokeDashoffset = String(Math.round((1 - pct) * 100));
+    const lvl = state.audioLevel.level_01 || 0.45;
+    const t = Date.now() / 110;
+    const shape = [0.55, 0.9, 0.65, 1.0, 0.7];
+    bars.forEach((b, i) => {
+      const amp = Math.sin(t + i * 1.15) * 0.5 + 0.5;
+      const h = Math.max(6, Math.min(24, Math.round(6 + amp * 18 * shape[i] * (0.45 + lvl * 0.65))));
+      b.style.height = `${h}px`;
+    });
   };
   updateWave();
   clearInterval(state.recTimer);
-  state.recTimer = setInterval(updateWave, 100);
+  state.recTimer = setInterval(updateWave, 80);
   send("start_recording");
 }
 
@@ -838,7 +859,7 @@ function stopRecording() {
   state.recording = false;
   clearInterval(state.recTimer);
   if (hasIpc()) {
-    document.getElementById("loText").textContent = "Decoding locally with Zipformer INT4…";
+    document.getElementById("loText").textContent = "Decoding locally…";
     send("stop_recording");
   } else {
     document.getElementById("liveOverlay").classList.add("hidden");
@@ -866,6 +887,7 @@ window.__tinyasrEvent = (name, data) => {
     document.body.classList.toggle("reduce-transparency", !!state.config.reduce_transparency);
     document.getElementById("advancedNavGroup").classList.toggle("hidden", !state.config.show_trace_in_sidebar);
     render();
+    if (!state.config.onboarding_completed) showOnboardingModal();
   } else if (name === "history") {
     state.history = data;
     render();
@@ -877,17 +899,14 @@ window.__tinyasrEvent = (name, data) => {
     const meter = document.getElementById("dbMeter");
     if (meter) {
       const segs = meter.querySelectorAll(".db-seg");
-      const active = Math.round(data.level_01 * segs.length);
+      const active = data.stream_active ? Math.round(data.level_01 * segs.length) : 0;
       segs.forEach((s, i) => {
-        s.style.background = i < active ? (i < 16 ? "#10B981" : i < 25 ? "#C6F432" : i < 31 ? "#F5A623" : "#FF5722") : "rgba(255,255,255,0.14)";
+        s.style.background = i < active ? (i < 16 ? "#16A34A" : i < 25 ? "#84CC16" : i < 31 ? "#D97706" : "#DC2626") : "#E5E7EB";
       });
       const dr = document.getElementById("dbReadout");
       const pr = document.getElementById("peakReadout");
-      if (dr) dr.textContent = data.stream_active ? `Live input level · ${data.rms_db.toFixed(0)} dB` : "Microphone idle — released when you leave Audio";
-      if (pr) {
-        pr.textContent = data.stream_active ? `Peak ${data.peak_db.toFixed(0)} dB` : "OFF";
-        pr.style.color = data.stream_active ? "#6EE7B7" : "var(--text-mut)";
-      }
+      if (dr) dr.textContent = data.stream_active ? `Live input level · ${data.rms_db.toFixed(0)} dB` : "Mic idle";
+      if (pr) pr.textContent = data.stream_active ? `Peak ${data.peak_db.toFixed(0)} dB` : "Off";
     }
   } else if (name === "stats") {
     state.stats = data;
@@ -895,7 +914,7 @@ window.__tinyasrEvent = (name, data) => {
   } else if (name === "decoding") {
     if (data.active) {
       document.getElementById("liveOverlay").classList.remove("hidden");
-      document.getElementById("loText").textContent = "Decoding locally with Zipformer INT4…";
+      document.getElementById("loText").textContent = "Decoding locally…";
     } else if (!state.recording) {
       document.getElementById("liveOverlay").classList.add("hidden");
     }
@@ -908,7 +927,7 @@ window.__tinyasrEvent = (name, data) => {
       document.getElementById("liveOverlay").classList.add("hidden");
       if (data.item) {
         state.selectedId = data.item.id;
-        showToast(`Saved #${data.item.id} (${data.item.words} words · ${data.item.cpu_ms} ms · ${data.item.speed_x}× RT)`);
+        showToast(`Saved #${data.item.id} (${data.item.words}w · ${data.item.cpu_ms} ms)`);
       } else if (data.error) {
         showToast(data.error);
       }
@@ -919,15 +938,15 @@ window.__tinyasrEvent = (name, data) => {
   } else if (name === "download_done") {
     delete state.downloads[data.file];
     state.models = data.models;
-    showToast(`Verified ${data.file} (SHA ${data.sha256})`);
+    showToast(`Verified ${data.file} (${data.sha256})`);
     if (state.view === "models") render();
   } else if (name === "recovery") {
     if (data.kind === "admin_paste") {
       showModal(`
-        <strong style="font-size:18px;color:var(--amber)">Paste failed (Admin app)</strong>
-        <p style="font-size:13px;color:var(--text-sec);line-height:1.5">Target window is running as Administrator. Transcript copied to clipboard — press Ctrl+V manually.</p>
-        <div style="display:flex;gap:10px">
-          <button class="btn btn-amber" style="flex:1" id="mCopy">Copy again</button>
+        <div style="font-size:18px;font-weight:500">Paste failed (Admin app)</div>
+        <p style="font-size:13px;color:var(--text-sec);line-height:1.5">Admin window blocked paste. Copied to clipboard.</p>
+        <div style="display:flex;gap:12px">
+          <button class="btn btn-primary" style="flex:1" id="mCopy">Copy again</button>
           <button class="btn" style="flex:1" id="mClose">Done</button>
         </div>
       `);
@@ -936,10 +955,10 @@ window.__tinyasrEvent = (name, data) => {
     } else if (data.kind === "download_failed") {
       delete state.downloads[data.file];
       showModal(`
-        <strong style="font-size:18px;color:var(--coral)">Download failed / corrupt</strong>
-        <p style="font-size:13px;color:var(--text-sec);line-height:1.5">${esc(data.error)}. Partial file removed so your cache stays clean.</p>
-        <div style="display:flex;gap:10px">
-          <button class="btn btn-danger" style="flex:1" id="mRetry">Retry download</button>
+        <div style="font-size:18px;font-weight:500">Download failed / corrupt</div>
+        <p style="font-size:13px;color:var(--text-sec);line-height:1.5">${esc(data.error)}.</p>
+        <div style="display:flex;gap:12px">
+          <button class="btn btn-primary" style="flex:1" id="mRetry">Retry download</button>
           <button class="btn" style="flex:1" id="mClose">Close</button>
         </div>
       `);
@@ -974,6 +993,7 @@ document.querySelectorAll("[data-drag='true']").forEach((el) => {
   };
 });
 document.getElementById("loStopBtn").onclick = stopRecording;
+document.getElementById("loCancelBtn").onclick = cancelRecording;
 document.getElementById("toastUndo").onclick = () => {
   if (state.lastDeleted) {
     const it = state.lastDeleted;
