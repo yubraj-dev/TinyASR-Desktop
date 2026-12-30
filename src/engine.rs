@@ -41,6 +41,7 @@ pub struct EngineState {
     loaded: Mutex<Option<(String, tinyasr::Models)>>,
     #[cfg(not(feature = "real-engine"))]
     loaded: Mutex<Option<String>>,
+    last_used: Mutex<Instant>,
     last_stats: Mutex<EngineStats>,
 }
 
@@ -98,6 +99,7 @@ impl EngineState {
     pub fn new() -> Self {
         Self {
             loaded: Mutex::new(None),
+            last_used: Mutex::new(Instant::now()),
             last_stats: Mutex::new(default_stats()),
         }
     }
@@ -116,7 +118,25 @@ impl EngineState {
         if let Ok(mut st) = self.last_stats.lock() {
             st.model_loaded = false;
             st.active_pack.clear();
+            st.ram_used_mb = st.sys_mb;
+            st.weights_mb = 0.0;
+            st.vad_mb = 0.0;
+            st.buf_mb = 0.0;
+            st.free_mb = (st.ram_total_mb - st.sys_mb).max(0.0);
         }
+    }
+
+    pub fn unload_if_idle(&self, max_idle: std::time::Duration) -> bool {
+        let is_loaded = self.loaded.lock().map(|g| g.is_some()).unwrap_or(false);
+        if !is_loaded {
+            return false;
+        }
+        let idle = self.last_used.lock().map(|t| t.elapsed()).unwrap_or_default();
+        if idle >= max_idle {
+            self.unload();
+            return true;
+        }
+        false
     }
 
     #[cfg(feature = "real-engine")]
@@ -267,9 +287,17 @@ impl EngineState {
         let speed_x = ((duration_s * 1000.0) / elapsed_ms as f32).round().max(1.0) as u32;
         let final_text = text.trim().to_string();
 
+        if let Ok(mut t) = self.last_used.lock() {
+            *t = Instant::now();
+        }
         if let Ok(mut st) = self.last_stats.lock() {
             st.model_loaded = true;
             st.active_pack = active_pack.to_string();
+            st.weights_mb = 34.0;
+            st.vad_mb = 1.6;
+            st.buf_mb = 2.6;
+            st.ram_used_mb = 42.0;
+            st.free_mb = (st.ram_total_mb - st.ram_used_mb).max(0.0);
             st.cpu_total_ms = elapsed_ms;
             st.vad_ms = (elapsed_ms as f32 * 0.08).round() as u32;
             st.decode_ms = (elapsed_ms as f32 * 0.80).round() as u32;

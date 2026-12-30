@@ -447,6 +447,25 @@ fn handle_ipc(raw: &str, state: Arc<SharedState>, proxy: EventLoopProxy<UserEven
     }
 }
 
+fn build_webview(
+    win: &Window,
+    html_ref: &Arc<String>,
+    st_ref: &Arc<SharedState>,
+    px_ref: &EventLoopProxy<UserEvent>,
+) -> wry::WebView {
+    let st_ipc = st_ref.clone();
+    let px_ipc = px_ref.clone();
+    let html_str = html_ref.as_str().to_string();
+    WebViewBuilder::new()
+        .with_transparent(true)
+        .with_html(html_str)
+        .with_ipc_handler(move |req| {
+            handle_ipc(req.body(), st_ipc.clone(), px_ipc.clone());
+        })
+        .build(win)
+        .expect("Failed to initialize WebView2")
+}
+
 fn main() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -473,21 +492,14 @@ fn main() {
 
     apply_vibrancy(&window, cfg.reduce_transparency);
 
-    let html = include_str!("../ui/index.html")
-        .replace("/*__STYLES__*/", include_str!("../ui/styles.css"))
-        .replace("/*__JELLY__*/", include_str!("../ui/jelly-icons.js"))
-        .replace("/*__SCRIPT__*/", include_str!("../ui/app.js"));
+    let html = Arc::new(
+        include_str!("../ui/index.html")
+            .replace("/*__STYLES__*/", include_str!("../ui/styles.css"))
+            .replace("/*__JELLY__*/", include_str!("../ui/jelly-icons.js"))
+            .replace("/*__SCRIPT__*/", include_str!("../ui/app.js")),
+    );
 
-    let st_ipc = state.clone();
-    let px_ipc = proxy.clone();
-    let webview = WebViewBuilder::new()
-        .with_transparent(true)
-        .with_html(html)
-        .with_ipc_handler(move |req| {
-            handle_ipc(req.body(), st_ipc.clone(), px_ipc.clone());
-        })
-        .build(&window)
-        .expect("Failed to initialize WebView2");
+    let mut webview_opt: Option<wry::WebView> = Some(build_webview(&window, &html, &state, &proxy));
 
     let tray_menu = Menu::new();
     let item_open = MenuItem::new("Open TinyASR", true, None);
@@ -572,15 +584,26 @@ fn main() {
 
     let px_aud = proxy.clone();
     let aud_bg = audio.clone();
+    let st_idle = state.clone();
     std::thread::spawn(move || {
         let mut was_active = false;
+        let mut ticks: u32 = 0;
         loop {
             std::thread::sleep(Duration::from_millis(90));
+            ticks = ticks.wrapping_add(1);
             let snap = aud_bg.snapshot();
             if snap.stream_active || was_active {
                 was_active = snap.stream_active;
                 if let Ok(val) = serde_json::to_value(snap) {
                     push_js_event(&px_aud, "audio_level", &val);
+                }
+            }
+            if ticks % 110 == 0 {
+                let is_rec = st_idle.is_recording.lock().map(|r| *r).unwrap_or(false);
+                if !is_rec && st_idle.engine.unload_if_idle(Duration::from_secs(120)) {
+                    if let Ok(val) = serde_json::to_value(st_idle.engine.stats()) {
+                        push_js_event(&px_aud, "stats", &val);
+                    }
                 }
             }
         }
@@ -594,15 +617,21 @@ fn main() {
         match event {
             Event::NewEvents(StartCause::Init) => {}
             Event::UserEvent(UserEvent::EvalJs(script)) => {
-                let _ = webview.evaluate_script(&script);
+                if let Some(ref webview) = webview_opt {
+                    let _ = webview.evaluate_script(&script);
+                }
             }
             Event::UserEvent(UserEvent::ShowWindow) => {
+                if webview_opt.is_none() {
+                    webview_opt = Some(build_webview(&window, &html, &state, &proxy));
+                }
                 window.set_visible(true);
                 window.set_minimized(false);
                 window.set_focus();
             }
             Event::UserEvent(UserEvent::QuitApp) => {
                 state.audio.set_monitoring(false);
+                webview_opt = None;
                 *control_flow = ControlFlow::Exit;
             }
             Event::UserEvent(UserEvent::TrayTooltip(tip)) => {
@@ -621,6 +650,7 @@ fn main() {
                 }
                 "close" => {
                     state.audio.set_monitoring(false);
+                    webview_opt = None;
                     window.set_visible(false);
                     if let Some(ref tray) = tray_icon {
                         let _ = tray.set_tooltip(Some("TinyASR — Ready (Ctrl+Space)"));
@@ -661,6 +691,7 @@ fn main() {
                 ..
             } => {
                 state.audio.set_monitoring(false);
+                webview_opt = None;
                 window.set_visible(false);
             }
             _ => {}
