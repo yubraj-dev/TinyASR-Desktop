@@ -6,7 +6,7 @@ license = "Apache-2.0"
 description = "Lightweight Windows offline speech-to-text desktop app powered by Rust + TinyASR"
 
 [features]
-default = []
+default = ["real-engine"]
 real-engine = ["dep:tinyasr"]
 
 [dependencies]

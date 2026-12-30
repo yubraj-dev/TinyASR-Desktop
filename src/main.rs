@@ -51,6 +51,7 @@ struct SharedState {
     config: Mutex<AppConfig>,
     history: Mutex<Vec<TranscriptItem>>,
     audio: AudioMonitor,
+    engine: engine::EngineState,
     is_recording: Mutex<bool>,
 }
 
@@ -108,7 +109,7 @@ fn handle_ipc(raw: &str, state: Arc<SharedState>, proxy: EventLoopProxy<UserEven
                 history: hist,
                 devices: AudioMonitor::list_devices(),
                 models: models::catalog(),
-                stats: engine::default_stats(),
+                stats: state.engine.stats(),
             };
             if let Ok(val) = serde_json::to_value(payload) {
                 push_js_event(&proxy, "init", &val);
@@ -222,63 +223,91 @@ fn handle_ipc(raw: &str, state: Arc<SharedState>, proxy: EventLoopProxy<UserEven
             if let Ok(mut rec) = state.is_recording.lock() {
                 *rec = false;
             }
-            let _ = state.audio.end_capture();
+            let _ = state.audio.end_capture_16k();
             push_js_event(&proxy, "recording", &serde_json::json!({ "active": false, "cancelled": true }));
         }
         "stop_recording" => {
             if let Ok(mut rec) = state.is_recording.lock() {
                 *rec = false;
             }
-            let pcm = state.audio.end_capture();
+            let pcm_16k = state.audio.end_capture_16k();
             let cfg = state.config.lock().map(|c| c.clone()).unwrap_or_default();
-            let (text, cpu_ms) = engine::transcribe_pcm(&pcm, &cfg.active_pack, "en");
-            let words = count_words(&text);
-            let duration_s = ((pcm.len() as f32 / 48000.0).max(1.2) * 10.0).round() / 10.0;
-            let preview = if text.len() > 74 {
-                format!("{}...", &text[..74])
-            } else {
-                text.clone()
-            };
+            let st_bg = state.clone();
+            let px_bg = proxy.clone();
 
-            let new_item = if let Ok(mut hist) = state.history.lock() {
-                let next_id = hist.iter().map(|i| i.id).max().unwrap_or(256) + 1;
-                let item = TranscriptItem {
-                    id: next_id,
-                    title: format!("Quick note #{}", next_id),
-                    text: text.clone(),
-                    preview,
-                    lang: if cfg.active_pack.starts_with("hi-") {
-                        "HI".to_string()
-                    } else {
-                        "EN".to_string()
-                    },
-                    pack: cfg.active_pack.clone(),
-                    duration_s,
-                    words,
-                    speed_x: 128,
-                    cpu_ms,
-                    time_label: current_hhmm(),
-                    date_group: "Today".to_string(),
-                    pinned: false,
-                };
-                hist.insert(0, item.clone());
-                save_history(&hist);
-                if let Ok(val) = serde_json::to_value(&*hist) {
-                    push_js_event(&proxy, "history", &val);
+            push_js_event(&proxy, "decoding", &serde_json::json!({ "active": true }));
+
+            std::thread::spawn(move || {
+                let res = st_bg
+                    .engine
+                    .transcribe_16k(&pcm_16k, &cfg.active_pack, cfg.worker_threads, cfg.strict_offline_mode);
+                push_js_event(&px_bg, "decoding", &serde_json::json!({ "active": false }));
+
+                if !res.ok {
+                    push_js_event(
+                        &px_bg,
+                        "recording",
+                        &serde_json::json!({ "active": false, "error": res.text }),
+                    );
+                    push_js_event(
+                        &px_bg,
+                        "toast",
+                        &serde_json::json!({ "kind": "error", "message": res.text }),
+                    );
+                    return;
                 }
-                Some(item)
-            } else {
-                None
-            };
 
-            push_js_event(
-                &proxy,
-                "recording",
-                &serde_json::json!({ "active": false, "item": new_item }),
-            );
-            if cfg.auto_paste_on_release {
-                let _ = clipboard::copy_text(&text);
-            }
+                let text = res.text;
+                let words = count_words(&text);
+                let preview = if text.chars().count() > 74 {
+                    let s: String = text.chars().take(74).collect();
+                    format!("{}...", s)
+                } else {
+                    text.clone()
+                };
+
+                let new_item = if let Ok(mut hist) = st_bg.history.lock() {
+                    let next_id = hist.iter().map(|i| i.id).max().unwrap_or(256) + 1;
+                    let item = TranscriptItem {
+                        id: next_id,
+                        title: format!("Dictation #{}", next_id),
+                        text: text.clone(),
+                        preview,
+                        lang: res.lang,
+                        pack: cfg.active_pack.clone(),
+                        duration_s: res.duration_s,
+                        words,
+                        speed_x: res.speed_x,
+                        cpu_ms: res.cpu_ms,
+                        time_label: current_hhmm(),
+                        date_group: "Today".to_string(),
+                        pinned: false,
+                    };
+                    hist.insert(0, item.clone());
+                    save_history(&hist);
+                    if let Ok(val) = serde_json::to_value(&*hist) {
+                        push_js_event(&px_bg, "history", &val);
+                    }
+                    Some(item)
+                } else {
+                    None
+                };
+
+                if let Ok(st_val) = serde_json::to_value(st_bg.engine.stats()) {
+                    push_js_event(&px_bg, "stats", &st_val);
+                }
+
+                push_js_event(
+                    &px_bg,
+                    "recording",
+                    &serde_json::json!({ "active": false, "item": new_item }),
+                );
+                if cfg.auto_paste_on_release {
+                    let _ = clipboard::paste_at_cursor(&text);
+                } else {
+                    let _ = clipboard::copy_text(&text);
+                }
+            });
         }
         "download_pack" => {
             let Some(file) = msg.payload.get("file").and_then(|v| v.as_str()).map(|s| s.to_string()) else {
@@ -312,6 +341,9 @@ fn handle_ipc(raw: &str, state: Arc<SharedState>, proxy: EventLoopProxy<UserEven
                 });
                 match res {
                     Ok(sha) => {
+                        if file.ends_with(".tzf.gz") && !config::models_dir().join("silero_vad.onnx.gz").exists() {
+                            let _ = models::download_pack("silero_vad.onnx.gz", false, true, |_, _, _| {});
+                        }
                         let cat = models::catalog();
                         push_js_event(
                             &p,
@@ -338,6 +370,7 @@ fn handle_ipc(raw: &str, state: Arc<SharedState>, proxy: EventLoopProxy<UserEven
         }
         "remove_pack" => {
             if let Some(file) = msg.payload.get("file").and_then(|v| v.as_str()) {
+                state.engine.unload();
                 let _ = models::remove_pack(file);
                 if let Ok(val) = serde_json::to_value(models::catalog()) {
                     push_js_event(&proxy, "models", &val);
@@ -365,6 +398,7 @@ fn main() {
         config: Mutex::new(cfg.clone()),
         history: Mutex::new(hist),
         audio: audio.clone(),
+        engine: engine::EngineState::new(),
         is_recording: Mutex::new(false),
     });
 

@@ -828,10 +828,11 @@ function stopRecording() {
   if (!state.recording) return;
   state.recording = false;
   clearInterval(state.recTimer);
-  document.getElementById("liveOverlay").classList.add("hidden");
   if (hasIpc()) {
+    document.getElementById("loText").textContent = "Decoding locally with Zipformer INT4…";
     send("stop_recording");
   } else {
+    document.getElementById("liveOverlay").classList.add("hidden");
     showToast("Dictation saved & copied to clipboard");
   }
 }
@@ -876,6 +877,16 @@ window.__tinyasrEvent = (name, data) => {
       if (dr) dr.textContent = `Live input level · ${data.rms_db.toFixed(0)} dB`;
       if (pr) pr.textContent = `Peak ${data.peak_db.toFixed(0)} dB`;
     }
+  } else if (name === "stats") {
+    state.stats = data;
+    render();
+  } else if (name === "decoding") {
+    if (data.active) {
+      document.getElementById("liveOverlay").classList.remove("hidden");
+      document.getElementById("loText").textContent = "Decoding locally with Zipformer INT4…";
+    } else if (!state.recording) {
+      document.getElementById("liveOverlay").classList.add("hidden");
+    }
   } else if (name === "recording") {
     if (data.active) {
       if (!state.recording) startRecording();
@@ -885,7 +896,9 @@ window.__tinyasrEvent = (name, data) => {
       document.getElementById("liveOverlay").classList.add("hidden");
       if (data.item) {
         state.selectedId = data.item.id;
-        showToast(`Saved #${data.item.id} (${data.item.words} words) & copied`);
+        showToast(`Saved #${data.item.id} (${data.item.words} words · ${data.item.cpu_ms} ms · ${data.item.speed_x}× RT)`);
+      } else if (data.error) {
+        showToast(data.error);
       }
     }
   } else if (name === "download_progress") {
