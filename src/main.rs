@@ -41,6 +41,7 @@ enum UserEvent {
     ShowWindow,
     ShowPill,
     HidePill,
+    PillRegion(Vec<(i32, i32, i32, i32, i32)>),
     QuitApp,
     TrayTooltip(String),
 }
@@ -591,6 +592,25 @@ fn handle_ipc(raw: &str, state: Arc<SharedState>, proxy: EventLoopProxy<UserEven
                 .unwrap_or(false);
             state.audio.set_monitoring(active);
         }
+        "pill_region" => {
+            let dpr = msg.payload.get("dpr").and_then(|v| v.as_f64()).unwrap_or(1.0);
+            if let Some(arr) = msg.payload.get("rects").and_then(|v| v.as_array()) {
+                let mut shapes = Vec::with_capacity(arr.len());
+                for item in arr {
+                    let x = (item.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0) * dpr).floor() as i32;
+                    let y = (item.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0) * dpr).floor() as i32;
+                    let w = (item.get("w").and_then(|v| v.as_f64()).unwrap_or(0.0) * dpr).ceil() as i32;
+                    let h = (item.get("h").and_then(|v| v.as_f64()).unwrap_or(0.0) * dpr).ceil() as i32;
+                    let r = (item.get("r").and_then(|v| v.as_f64()).unwrap_or(0.0) * dpr).round() as i32;
+                    if w > 0 && h > 0 {
+                        shapes.push((x, y, x + w + 1, y + h + 1, r.max(2)));
+                    }
+                }
+                if !shapes.is_empty() {
+                    let _ = proxy.send_event(UserEvent::PillRegion(shapes));
+                }
+            }
+        }
         "open_privacy_settings" => {
             #[cfg(target_os = "windows")]
             let _ = std::process::Command::new("cmd")
@@ -696,6 +716,34 @@ fn handle_ipc(raw: &str, state: Arc<SharedState>, proxy: EventLoopProxy<UserEven
     }
 }
 
+#[cfg(target_os = "windows")]
+fn apply_pill_region(win: &Window, shapes: &[(i32, i32, i32, i32, i32)]) {
+    use tao::platform::windows::WindowExtWindows;
+    use windows_sys::Win32::Graphics::Gdi::{
+        CombineRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_OR,
+    };
+    if shapes.is_empty() {
+        return;
+    }
+    unsafe {
+        let mut iter = shapes.iter();
+        let &(x1, y1, x2, y2, r) = iter.next().unwrap();
+        let total = CreateRoundRectRgn(x1, y1, x2, y2, r, r);
+        if total == 0 {
+            return;
+        }
+        for &(ax1, ay1, ax2, ay2, ar) in iter {
+            let part = CreateRoundRectRgn(ax1, ay1, ax2, ay2, ar, ar);
+            if part != 0 {
+                CombineRgn(total, total, part, RGN_OR);
+                DeleteObject(part);
+            }
+        }
+        let hwnd = win.hwnd() as _;
+        SetWindowRgn(hwnd, total, 1);
+    }
+}
+
 fn build_pill_window(
     target: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
     ref_win: &Window,
@@ -704,10 +752,11 @@ fn build_pill_window(
 ) -> (Window, wry::WebView) {
     let pill_w = 560.0_f64;
     let pill_h = 148.0_f64;
+    let mut scale = 1.0_f64;
 
     let mut pos = tao::dpi::LogicalPosition::new(400.0_f64, 18.0_f64);
     if let Some(m) = ref_win.primary_monitor().or_else(|| ref_win.current_monitor()) {
-        let scale = m.scale_factor();
+        scale = m.scale_factor();
         let mx = m.position().x as f64 / scale;
         let my = m.position().y as f64 / scale;
         let mw = m.size().width as f64 / scale;
@@ -720,6 +769,7 @@ fn build_pill_window(
         WindowBuilder::new()
             .with_title("TinyASR Pill")
             .with_decorations(false)
+            .with_undecorated_shadow(false)
             .with_transparent(true)
             .with_always_on_top(true)
             .with_resizable(false)
@@ -754,6 +804,15 @@ fn build_pill_window(
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | (WS_EX_NOACTIVATE as isize) | (WS_EX_TOOLWINDOW as isize));
         }
+        let s = |v: f64| (v * scale).round() as i32;
+        apply_pill_region(
+            &win,
+            &[
+                (s(164.0), s(6.0), s(215.0), s(57.0), s(50.0)),
+                (s(224.0), s(6.0), s(337.0), s(57.0), s(50.0)),
+                (s(346.0), s(6.0), s(397.0), s(57.0), s(50.0)),
+            ],
+        );
     }
 
     let st_ipc = st_ref.clone();
@@ -971,6 +1030,14 @@ fn main() {
             }
             Event::UserEvent(UserEvent::HidePill) => {
                 pill_opt = None;
+            }
+            Event::UserEvent(UserEvent::PillRegion(shapes)) => {
+                #[cfg(target_os = "windows")]
+                if let Some((ref pill_win, _)) = pill_opt {
+                    apply_pill_region(pill_win, &shapes);
+                }
+                #[cfg(not(target_os = "windows"))]
+                let _ = shapes;
             }
             Event::UserEvent(UserEvent::ShowWindow) => {
                 if webview_opt.is_none() {

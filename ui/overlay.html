@@ -14,7 +14,7 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: transparent;
+      background: rgba(0, 0, 0, 0) !important;
       font-family: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
       user-select: none;
       -webkit-font-smoothing: antialiased;
@@ -25,13 +25,7 @@
       flex-direction: column;
       align-items: center;
       gap: 10px;
-      padding: 6px 12px 12px;
-      animation: pillEnter 220ms var(--ease) both;
-      transition: opacity 150ms var(--ease), transform 150ms var(--ease);
-    }
-    .wrap.is-leaving {
-      opacity: 0;
-      transform: translateY(-8px) scale(0.96);
+      padding: 6px 0 0;
     }
     @keyframes pillEnter {
       from { opacity: 0; transform: translateY(-10px) scale(0.95); }
@@ -51,15 +45,14 @@
       height: 50px;
       border-radius: 25px;
       background: #FFFFFF;
-      border: 1.2px solid #E5E7EB;
-      box-shadow: var(--shadow-pill);
+      border: 1.5px solid #D1D5DB;
       display: grid;
       place-items: center;
       cursor: pointer;
-      transition: transform 120ms var(--ease), background-color 120ms var(--ease), border-color 120ms var(--ease);
+      transition: background-color 120ms var(--ease), border-color 120ms var(--ease);
     }
-    .pill-circle:hover { background: #F9FAFB; border-color: #D1D5DB; }
-    .pill-circle:active { transform: scale(0.92); }
+    .pill-circle:hover { background: #F3F4F6; border-color: #9CA3AF; }
+    .pill-circle:active { background: #E5E7EB; }
     .x-ico {
       position: relative;
       width: 14px;
@@ -92,8 +85,7 @@
       height: 50px;
       border-radius: 25px;
       background: #FEECEB;
-      border: 1px solid #F6CBC8;
-      box-shadow: var(--shadow-pill);
+      border: 1.5px solid #F6CBC8;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -133,19 +125,17 @@
     .chip {
       padding: 8px 16px;
       border-radius: 12px;
-      background: rgba(255, 255, 255, 0.96);
-      border: 1px solid #E5E7EB;
+      background: #FFFFFF;
+      border: 1.2px solid #D1D5DB;
       color: #18181B;
       font-size: 13px;
       font-weight: 400;
       line-height: 1.42;
       text-align: center;
       max-width: 520px;
-      max-height: 62px;
+      max-height: 68px;
       overflow: hidden;
       word-wrap: break-word;
-      box-shadow: var(--shadow-pill);
-      animation: chipEnter 160ms var(--ease) both;
     }
     .chip.hidden { display: none; }
     .draft { color: #6B7280; }
@@ -174,10 +164,24 @@
   </div>
 
   <script>
-    const send = (cmd) => {
+    const send = (cmd, payload = {}) => {
       if (window.ipc && typeof window.ipc.postMessage === "function") {
-        window.ipc.postMessage(JSON.stringify({ cmd, payload: {} }));
+        window.ipc.postMessage(JSON.stringify({ cmd, payload }));
       }
+    };
+    const reportRegion = () => {
+      const rects = [];
+      document.querySelectorAll(".pill-circle, .capsule").forEach((el) => {
+        const r = el.getBoundingClientRect();
+        rects.push({ x: r.left, y: r.top, w: r.width, h: r.height, r: r.height });
+      });
+      if (!chip.classList.contains("hidden")) {
+        const cr = chip.getBoundingClientRect();
+        if (cr.width > 4 && cr.height > 4) {
+          rects.push({ x: cr.left, y: cr.top, w: cr.width, h: cr.height, r: 24 });
+        }
+      }
+      send("pill_region", { rects, dpr: window.devicePixelRatio || 1 });
     };
     const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
     const bars = Array.from(document.querySelectorAll("#wave .bar"));
@@ -216,11 +220,15 @@
           chip.classList.remove("hidden");
           chip.innerHTML = `${esc(s)}${s && d ? " " : ""}${d ? `<span class="draft">${esc(d)}</span>` : ""}`;
         }
+        requestAnimationFrame(reportRegion);
       } else if (name === "pill_leave") {
         clearInterval(timer);
         wrap.classList.add("is-leaving");
       }
     };
+
+    requestAnimationFrame(reportRegion);
+    setTimeout(reportRegion, 120);
   </script>
 </body>
 </html>
