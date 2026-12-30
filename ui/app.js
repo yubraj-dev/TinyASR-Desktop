@@ -601,10 +601,10 @@ function renderFiles(el) {
     <div class="drop-zone" id="dropZone">
       <div class="icon-tile" style="width:52px;height:52px;border-radius:26px">${jellyIcon("upload", 22)}</div>
       <span style="font-size:16px;font-weight:500">Drop files</span>
-      <span style="font-size:12px;color:var(--text-mut)">WAV · MP3 · M4A · OGG · FLAC · MP4</span>
+      <span style="font-size:12px;color:var(--text-mut)">Any audio or video format (MP4 · MKV · MOV · AVI · WEBM · MP3 · WAV · M4A…)</span>
     </div>
     <div class="head-row">
-      <span style="font-size:14px;font-weight:500;color:var(--text-sec)">Queue (${state.files.length})</span>
+      <span style="font-size:14px;font-weight:500;color:var(--text-sec)">Queue (${state.files.length}) · Saves to Downloads</span>
       <div class="seg-tabs">
         ${["TXT", "SRT", "VTT", "JSON"].map((f) => `<button class="seg-tab mono ${state.outputFormat === f ? "active" : ""}" style="font-size:12px;padding:0 12px" data-fmt="${f}">${f}</button>`).join("")}
       </div>
@@ -617,15 +617,18 @@ function renderFiles(el) {
       ` : state.files.map((f, idx) => `
         <div class="panel" style="padding:16px 20px;display:flex;flex-direction:column;gap:8px">
           <div class="head-row">
-            <div>
-              <div style="font-size:13px;font-weight:500">${esc(f.name)}</div>
-              <div style="font-size:12px;color:var(--text-mut)">${esc(f.meta)}</div>
+            <div style="min-width:0">
+              <div style="font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(f.name)}</div>
+              <div style="font-size:12px;color:${f.status === "error" ? "var(--danger)" : "var(--text-mut)"}">${esc(f.exportedPath ? `Saved: ${f.exportedPath}` : f.meta)}</div>
             </div>
-            <button class="btn ${f.status === "done" ? "btn-primary" : ""}" data-fidx="${idx}">
-              ${f.status === "done" ? `Export ${state.outputFormat}` : f.status === "decoding" ? "Pause" : "Remove"}
-            </button>
+            <div style="display:flex;gap:8px;flex-shrink:0">
+              ${f.exportedPath ? `<button class="btn" data-open-dir="${idx}">Open folder</button>` : ""}
+              <button class="btn ${f.status === "done" ? "btn-primary" : ""}" data-fidx="${idx}">
+                ${f.status === "done" ? `Export ${state.outputFormat}` : f.status === "decoding" ? "Cancel" : "Remove"}
+              </button>
+            </div>
           </div>
-          ${f.status === "decoding" ? `<div class="progress-track"><div class="progress-fill" style="width:${f.progress}%"></div></div>` : ""}
+          ${f.status === "decoding" ? `<div class="progress-track"><div class="progress-fill" style="width:55%"></div></div>` : ""}
         </div>
       `).join("")}
     </div>
@@ -637,27 +640,49 @@ function renderFiles(el) {
   dz.ondrop = (e) => {
     e.preventDefault();
     dz.classList.remove("dragover");
-    for (const file of e.dataTransfer.files) {
-      state.files.push({ name: file.name, meta: "Queued", progress: 0, status: "queued" });
+    if (hasIpc()) {
+      showToast("Use Add files to pick audio or video from disk");
+    } else {
+      for (const file of e.dataTransfer.files) {
+        state.files.push({ id: Date.now() + Math.random(), name: file.name, meta: "Queued", progress: 0, status: "queued" });
+      }
+      render();
     }
-    showToast("Added file(s) to queue");
-    render();
   };
-  document.getElementById("addFilesBtn").onclick = () => fp.click();
+  document.getElementById("addFilesBtn").onclick = () => {
+    if (hasIpc()) send("pick_files");
+    else fp.click();
+  };
   fp.onchange = (e) => {
     for (const file of e.target.files) {
-      state.files.push({ name: file.name, meta: "Queued", progress: 0, status: "queued" });
+      state.files.push({ id: Date.now() + Math.random(), name: file.name, meta: "Queued", progress: 0, status: "queued" });
     }
     if (e.target.files.length > 0) showToast(`Added ${e.target.files.length} file(s)`);
     render();
   };
   el.querySelectorAll("[data-fmt]").forEach((b) => b.onclick = () => { state.outputFormat = b.dataset.fmt; render(); });
+  el.querySelectorAll("[data-open-dir]").forEach((b) => {
+    b.onclick = () => {
+      const item = state.files[Number(b.dataset.openDir)];
+      if (item?.exportedPath) send("open_path_folder", { path: item.exportedPath });
+    };
+  });
   el.querySelectorAll("[data-fidx]").forEach((b) => {
     b.onclick = () => {
       const idx = Number(b.dataset.fidx);
       const item = state.files[idx];
-      if (item.status === "done") showToast(`Exported ${item.name}.${state.outputFormat.toLowerCase()}`);
-      else { state.files.splice(idx, 1); render(); }
+      if (item.status === "done") {
+        send("export_file", {
+          id: item.id,
+          name: item.name,
+          format: state.outputFormat,
+          duration_s: item.duration_s || 0,
+          cues: item.cues || []
+        });
+      } else {
+        state.files.splice(idx, 1);
+        render();
+      }
     };
   });
 }
@@ -996,6 +1021,36 @@ window.__tinyasrEvent = (name, data) => {
       delete state.downloads[data.file];
       triggerDownload(data.file, false);
     }
+  } else if (name === "files_picked") {
+    let nextBase = Date.now();
+    for (const f of data) {
+      const id = nextBase++;
+      state.files.push({ id, name: f.name, path: f.path, meta: "Transcribing locally…", status: "decoding", cues: [] });
+      send("transcribe_file", { id, path: f.path });
+    }
+    if (state.view === "files") render();
+  } else if (name === "file_done") {
+    const it = state.files.find((f) => f.id === data.id);
+    if (it) {
+      it.status = "done";
+      it.duration_s = data.duration_s;
+      it.cues = data.cues;
+      it.meta = `${data.duration_s.toFixed(1)}s · ${data.words} words · ${data.speed_x}× RT`;
+    }
+    showToast(`Finished ${data.name}`);
+    if (state.view === "files") render();
+  } else if (name === "file_error") {
+    const it = state.files.find((f) => f.id === data.id);
+    if (it) {
+      it.status = "error";
+      it.meta = data.error;
+    }
+    showToast(data.error);
+    if (state.view === "files") render();
+  } else if (name === "file_exported") {
+    const it = state.files.find((f) => f.id === data.id);
+    if (it) it.exportedPath = data.path;
+    if (state.view === "files") render();
   } else if (name === "toast") {
     showToast(data.message);
   }

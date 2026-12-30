@@ -560,6 +560,78 @@ impl EngineState {
         }
     }
 
+    #[cfg(feature = "real-engine")]
+    pub fn transcribe_words_16k(
+        &self,
+        pcm_16k: &[f32],
+        active_pack: &str,
+        threads: u32,
+        strict_offline: bool,
+    ) -> Result<(Vec<crate::files::WordSpan>, f32, u32, u32), String> {
+        let duration_s = ((pcm_16k.len() as f32 / 16_000.0).max(0.1) * 10.0).round() / 10.0;
+        if active_pack.ends_with(".bin") {
+            let res = run_whisper_cli(pcm_16k, active_pack, threads);
+            if !res.ok {
+                return Err(res.text);
+            }
+            let words: Vec<crate::files::WordSpan> = res
+                .text
+                .split_whitespace()
+                .enumerate()
+                .map(|(i, tok)| {
+                    let count = res.text.split_whitespace().count().max(1) as f32;
+                    let step = (duration_s / count).max(0.15);
+                    let start = i as f32 * step;
+                    crate::files::WordSpan {
+                        text: tok.to_string(),
+                        start,
+                        end: (start + step).min(duration_s.max(start + 0.15)),
+                        join: false,
+                    }
+                })
+                .collect();
+            return Ok((words, duration_s, res.cpu_ms, res.speed_x));
+        }
+
+        let lang = if active_pack.starts_with("hi-") { "hi" } else { "en" };
+        let mut guard = self.loaded.lock().map_err(|_| "Engine lock error".to_string())?;
+        let models = Self::ensure_loaded_inner(&mut guard, active_pack, threads, strict_offline)?;
+        let t0 = Instant::now();
+        let mut tr = tinyasr::Transcription::new(models, lang, tinyasr::DEFAULT_BEAM)
+            .map_err(|e| format!("TinyASR init error: {}", e))?;
+        tr.push(pcm_16k);
+        tr.finish();
+
+        let mut words = Vec::new();
+        for piece in tr {
+            for w in piece {
+                words.push(crate::files::WordSpan {
+                    text: w.text,
+                    start: w.start,
+                    end: w.end,
+                    join: w.join,
+                });
+            }
+        }
+        let elapsed_ms = (t0.elapsed().as_millis() as u32).max(1);
+        let speed_x = ((duration_s * 1000.0) / elapsed_ms as f32).round().max(1.0) as u32;
+        if let Ok(mut t) = self.last_used.lock() {
+            *t = Instant::now();
+        }
+        Ok((words, duration_s, elapsed_ms, speed_x))
+    }
+
+    #[cfg(not(feature = "real-engine"))]
+    pub fn transcribe_words_16k(
+        &self,
+        _pcm_16k: &[f32],
+        _active_pack: &str,
+        _threads: u32,
+        _strict_offline: bool,
+    ) -> Result<(Vec<crate::files::WordSpan>, f32, u32, u32), String> {
+        Err("Build compiled without real-engine feature.".to_string())
+    }
+
     #[allow(dead_code)]
     #[cfg(feature = "real-engine")]
     pub fn transcribe_16k(&self, pcm_16k: &[f32], active_pack: &str, threads: u32, strict_offline: bool) -> TranscribeResult {

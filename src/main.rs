@@ -4,6 +4,7 @@ mod audio;
 mod clipboard;
 mod config;
 mod engine;
+mod files;
 mod models;
 
 use audio::AudioMonitor;
@@ -595,6 +596,101 @@ fn handle_ipc(raw: &str, state: Arc<SharedState>, proxy: EventLoopProxy<UserEven
             let _ = std::process::Command::new("cmd")
                 .args(["/C", "start", "ms-settings:privacy-microphone"])
                 .spawn();
+        }
+        "pick_files" => {
+            let p = proxy.clone();
+            std::thread::spawn(move || {
+                let picked = files::pick_media_files();
+                if picked.is_empty() {
+                    return;
+                }
+                let list: Vec<serde_json::Value> = picked
+                    .into_iter()
+                    .map(|path| {
+                        let name = path
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("media")
+                            .to_string();
+                        serde_json::json!({
+                            "name": name,
+                            "path": path.to_string_lossy().to_string(),
+                        })
+                    })
+                    .collect();
+                push_js_event(&p, "files_picked", &serde_json::json!(list));
+            });
+        }
+        "transcribe_file" => {
+            let Some(path_str) = msg.payload.get("path").and_then(|v| v.as_str()).map(|s| s.to_string()) else {
+                return;
+            };
+            let id = msg.payload.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
+            let cfg = state.config.lock().map(|c| c.clone()).unwrap_or_default();
+            let st_bg = state.clone();
+            let px_bg = proxy.clone();
+            std::thread::spawn(move || {
+                let path = std::path::PathBuf::from(&path_str);
+                let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("media").to_string();
+                let pcm = match files::load_audio_16k(&path) {
+                    Ok(p) => p,
+                    Err(err) => {
+                        push_js_event(&px_bg, "file_error", &serde_json::json!({ "id": id, "error": err }));
+                        return;
+                    }
+                };
+                match st_bg.engine.transcribe_words_16k(&pcm, &cfg.active_pack, cfg.worker_threads, cfg.strict_offline_mode) {
+                    Ok((words, duration_s, cpu_ms, speed_x)) => {
+                        let cues = files::words_to_cues(&words, duration_s);
+                        let word_count = words.len();
+                        push_js_event(
+                            &px_bg,
+                            "file_done",
+                            &serde_json::json!({
+                                "id": id,
+                                "name": name,
+                                "duration_s": duration_s,
+                                "cpu_ms": cpu_ms,
+                                "speed_x": speed_x,
+                                "words": word_count,
+                                "cues": cues,
+                            }),
+                        );
+                    }
+                    Err(err) => {
+                        push_js_event(&px_bg, "file_error", &serde_json::json!({ "id": id, "error": err }));
+                    }
+                }
+            });
+        }
+        "export_file" => {
+            let id = msg.payload.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
+            let name = msg.payload.get("name").and_then(|v| v.as_str()).unwrap_or("transcript").to_string();
+            let format = msg.payload.get("format").and_then(|v| v.as_str()).unwrap_or("SRT").to_string();
+            let duration_s = msg.payload.get("duration_s").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+            let cues: Vec<files::SubtitleCue> = msg
+                .payload
+                .get("cues")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+                .unwrap_or_default();
+            match files::export_cues(&name, &format, duration_s, &cues) {
+                Ok(dest) => {
+                    let dest_str = dest.to_string_lossy().to_string();
+                    push_js_event(&proxy, "file_exported", &serde_json::json!({ "id": id, "path": dest_str }));
+                    push_js_event(&proxy, "toast", &serde_json::json!({ "kind": "success", "message": format!("Saved to {}", dest_str) }));
+                }
+                Err(err) => {
+                    push_js_event(&proxy, "toast", &serde_json::json!({ "kind": "error", "message": err }));
+                }
+            }
+        }
+        "open_path_folder" => {
+            if let Some(p) = msg.payload.get("path").and_then(|v| v.as_str()) {
+                #[cfg(target_os = "windows")]
+                let _ = std::process::Command::new("explorer")
+                    .arg(format!("/select,{}", p))
+                    .spawn();
+            }
         }
         _ => {}
     }
