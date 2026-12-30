@@ -423,6 +423,7 @@ fn main() {
 
     let html = include_str!("../ui/index.html")
         .replace("/*__STYLES__*/", include_str!("../ui/styles.css"))
+        .replace("/*__JELLY__*/", include_str!("../ui/jelly-icons.js"))
         .replace("/*__SCRIPT__*/", include_str!("../ui/app.js"));
 
     let st_ipc = state.clone();

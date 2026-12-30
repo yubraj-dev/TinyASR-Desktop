@@ -128,6 +128,14 @@ const state = {
 };
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const jellyIcon = (name, size = 18, cls = "") =>
+  typeof window.jelly === "function" ? window.jelly(name, size, cls) : "";
+
+function hydrateJelly(root = document) {
+  root.querySelectorAll("[data-jelly]").forEach((el) => {
+    el.innerHTML = jellyIcon(el.dataset.jelly, Number(el.dataset.jsize || 18), el.dataset.jcls || "");
+  });
+}
 
 function showToast(msg, undoItem = null) {
   const bar = document.getElementById("toastBar");
@@ -224,7 +232,7 @@ function renderTopbar() {
 function renderHome(el) {
   const last = state.history[0];
   const heights = [6, 12, 8, 4, 4, 10, 16, 22, 14, 18, 24, 12, 6, 4, 10, 18, 22, 14, 8, 12, 6, 4, 6, 10];
-  const colors = ["#FF5722", "#3B82F6", "#10B981", "#8B5CF6"];
+  const rowIcons = ["voice", "transcribe", "globe", "sparkles"];
   el.innerHTML = `
     <div class="panel hero-stage">
       <div class="hero-glow-orange"></div>
@@ -232,7 +240,7 @@ function renderHome(el) {
       <span class="hero-eyebrow">Offline · ${state.stats.speed_x}× real-time · Zero cloud</span>
       <button class="mic-orb-wrap" id="heroMicBtn" title="Hold or click to dictate">
         <span class="mic-orb-inner">
-          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+          ${jellyIcon("mic", 30)}
         </span>
       </button>
       <div class="hero-title">Hold Ctrl + Space to speak</div>
@@ -240,7 +248,7 @@ function renderHome(el) {
       <div class="last-wrap">
         <span class="last-label">Last dictation · #${last.id} · ${last.words} words</span>
         <div class="wave-pill">
-          <button class="play-orb" id="homePlayBtn" title="Preview">▶</button>
+          <button class="play-orb" id="homePlayBtn" title="Preview">${jellyIcon("play", 18)}</button>
           <div class="bars">${waveBars(heights, 13, "#FF8A5B", "#FF5722")}</div>
           <span class="mono" style="font-size:11.5px;color:var(--text-sec)">0:0${Math.min(9, Math.round(last.duration_s))}</span>
         </div>
@@ -249,14 +257,14 @@ function renderHome(el) {
 
     <div class="head-row">
       <strong style="font-size:15px">Recent dictations</strong>
-      <button class="btn" style="height:28px;font-size:12px" id="seeAllBtn">See all ${state.history.length} →</button>
+      <button class="btn" style="height:28px;font-size:12px" id="seeAllBtn">See all ${state.history.length} ${jellyIcon("arrow-right", 13)}</button>
     </div>
 
     <div class="recent-list">
       ${state.history.slice(0, 4).map((it, idx) => `
         <div class="recent-row ${idx === 0 ? "first" : ""}" data-open-id="${it.id}">
           <div class="recent-txt">
-            <span style="color:${colors[idx % colors.length]};font-weight:700">●</span>
+            ${jellyIcon(it.lang === "HI" ? "globe" : rowIcons[idx % rowIcons.length], 15)}
             <span>${esc(it.preview)}</span>
           </div>
           <div class="recent-meta">
@@ -294,7 +302,7 @@ function renderHistory(el) {
     </div>
     ${list.length === 0 ? `
       <div class="panel" style="flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:14px;text-align:center">
-        <div class="icon-tile" style="width:58px;height:58px;border-radius:29px;background:rgba(59,130,246,0.18);border-color:rgba(59,130,246,0.55);color:#60A5FA;font-size:22px">⌕</div>
+        <div class="icon-tile" style="width:58px;height:58px;border-radius:29px;background:rgba(59,130,246,0.18);border-color:rgba(59,130,246,0.55)">${jellyIcon("search-x", 28)}</div>
         <strong style="font-size:18px">No search results</strong>
         <p style="font-size:13px;color:var(--text-sec);max-width:340px">No local transcripts match "${esc(state.searchQuery)}". Try fewer keywords or clear active filters.</p>
         <button class="btn btn-blue" id="clearHistSearch">Clear search</button>
@@ -306,7 +314,7 @@ function renderHistory(el) {
           <div class="note-row ${active && it.id === active.id ? "active" : ""}" data-nid="${it.id}">
             <div class="note-row-top">
               <span>${esc(it.title)}</span>
-              <span>${it.pinned ? "★" : ""}</span>
+              <span>${it.pinned ? jellyIcon("bookmark", 13) : ""}</span>
             </div>
             <div class="note-row-meta">${it.date_group}, ${it.time_label} · ${it.duration_s.toFixed(1)}s · ${it.words}w · ${it.lang}</div>
           </div>
@@ -316,12 +324,12 @@ function renderHistory(el) {
         <div style="display:flex;flex-direction:column;gap:16px">
           <div class="head-row">
             <span class="mono" style="font-size:11px;color:var(--text-mut)">#${active.id} · ${active.date_group}, ${active.time_label} · ${active.words} words · ${active.speed_x}× RT</span>
-            <button class="btn" style="height:28px;padding:0 10px;font-size:12px" id="pinBtn">${active.pinned ? "★ Pinned" : "☆ Pin"}</button>
+            <button class="btn" style="height:28px;padding:0 10px;font-size:12px" id="pinBtn">${active.pinned ? `${jellyIcon("bookmark", 13)} Pinned` : `${jellyIcon("bookmark", 13, "j-muted")} Pin`}</button>
           </div>
           <div style="font-size:22px;font-weight:600;letter-spacing:-0.02em">${esc(active.title)}</div>
           <div class="reading-body">${esc(active.text)}</div>
           <div class="wave-pill" style="width:100%">
-            <button class="play-orb" id="clipPlayBtn">▶</button>
+            <button class="play-orb" id="clipPlayBtn">${jellyIcon("play", 18)}</button>
             <div class="bars">${waveBars(ch, 10, "#60A5FA", "#FF5722")}</div>
             <span class="mono" style="font-size:11px;color:var(--text-sec)">03.6 / ${active.duration_s.toFixed(1)}</span>
           </div>
@@ -331,7 +339,7 @@ function renderHistory(el) {
           <div style="display:flex;gap:8px">
             <button class="btn" id="traceBtn">Inspect Trace</button>
             <button class="btn" id="copyBtn">Copy</button>
-            <button class="btn btn-lime" id="pasteBtn">✓ Paste at cursor</button>
+            <button class="btn btn-lime" id="pasteBtn">${jellyIcon("check", 14)} Paste at cursor</button>
           </div>
         </div>
       </div>
@@ -402,7 +410,7 @@ function renderTrace(el) {
         <div class="page-sub">${active.duration_s.toFixed(1)}s audio · ${active.words} words · ${st.cpu_total_ms} ms total CPU processing · ${st.speed_x}× real-time</div>
       </div>
       <div style="display:flex;gap:8px">
-        <button class="btn" id="traceReplayBtn">▶ Replay</button>
+        <button class="btn" id="traceReplayBtn">${jellyIcon("play", 14)} Replay</button>
         <button class="btn" id="traceExportBtn">Export JSON</button>
       </div>
     </div>
@@ -429,7 +437,7 @@ function renderTrace(el) {
       <div class="lane"><span style="font-size:12px;color:var(--text-sec)">Decode &amp; Paste</span>
         <div class="lane-track">
           <div class="span violet" style="left:14%;width:14%" data-chunk="1">Chunk #01</div>
-          <div class="span violet" style="left:45%;width:15%" data-chunk="3">Chunk #03 ★</div>
+          <div class="span violet" style="left:45%;width:15%;gap:5px" data-chunk="3">Chunk #03 ${jellyIcon("sparkles", 11)}</div>
           <div class="span emerald" style="left:89%;width:10%">Paste</div>
         </div>
       </div>
@@ -514,7 +522,7 @@ function renderModels(el) {
         <div class="page-title">Models &amp; packs</div>
         <div class="page-sub">${totalMb.toFixed(1)} MiB stored locally · INT4 Zipformer runs fully offline on CPU</div>
       </div>
-      <button class="btn" id="importPackBtn">↑ Import .tzf.gz</button>
+      <button class="btn" id="importPackBtn">${jellyIcon("upload", 14)} Import .tzf.gz</button>
     </div>
 
     <div class="panel" style="padding:10px 12px;display:flex;flex-direction:column;gap:4px">
@@ -525,7 +533,7 @@ function renderModels(el) {
         return `
         <div class="pack-row ${isAct ? "active" : ""}">
           <div style="display:flex;align-items:center;gap:14px">
-            <div class="icon-tile" style="background:${bg};border-color:${br};color:${fg}">${m.role === "lid" ? "✦" : m.role === "par" ? "¶" : "◉"}</div>
+            <div class="icon-tile" style="background:${bg};border-color:${br}">${jellyIcon(m.role === "lid" ? "sparkles" : m.role === "par" ? "type" : m.role === "vad" ? "activity" : "globe", 19)}</div>
             <div>
               <div style="font-size:13.5px;font-weight:600">${esc(m.file)}</div>
               <div style="font-size:12px;color:var(--text-mut)">${esc(m.languages)}</div>
@@ -546,7 +554,7 @@ function renderModels(el) {
     </div>
 
     <div class="panel" style="display:flex;align-items:center;gap:12px;padding:13px 16px;background:rgba(139,92,246,0.13);border-color:rgba(139,92,246,0.45)">
-      <span style="color:#A78BFA;font-size:16px">ⓘ</span>
+      ${jellyIcon("info", 18)}
       <span style="font-size:12px;color:var(--text-sec)">Nepali (ne) isn't in TinyASR yet. Optional <strong>whisper.cpp</strong> fallback requires a one-time <strong>~75–142 MB</strong> download.</span>
     </div>
   `;
@@ -596,10 +604,10 @@ function renderFiles(el) {
   el.innerHTML = `
     <div class="head-row">
       <div class="page-title">File transcription</div>
-      <button class="btn btn-lime" id="addFilesBtn">+ Add files</button>
+      <button class="btn btn-lime" id="addFilesBtn">${jellyIcon("plus", 13)} Add files</button>
     </div>
     <div class="drop-zone" id="dropZone">
-      <div class="icon-tile" style="width:60px;height:60px;border-radius:30px;background:rgba(255,87,34,0.2);border-color:rgba(255,112,67,0.65);color:#FF8A5B;font-size:22px">↑</div>
+      <div class="icon-tile" style="width:60px;height:60px;border-radius:30px;background:rgba(255,87,34,0.2);border-color:rgba(255,112,67,0.65)">${jellyIcon("upload", 26)}</div>
       <strong style="font-size:18px">Drop audio or video to transcribe</strong>
       <span style="font-size:12.5px;color:var(--text-sec)">WAV · MP3 · M4A · OGG · FLAC · MP4 — runs 100% offline</span>
     </div>
@@ -668,7 +676,7 @@ function renderAudio(el) {
     <div class="panel" style="display:flex;flex-direction:column;gap:14px">
       <div class="head-row">
         <div style="display:flex;align-items:center;gap:12px">
-          <div class="icon-tile" style="width:40px;height:40px;border-radius:20px;background:rgba(255,87,34,0.22);border-color:rgba(255,112,67,0.65);color:#FF8A5B">🎤</div>
+          <div class="icon-tile" style="width:40px;height:40px;border-radius:20px;background:rgba(255,87,34,0.22);border-color:rgba(255,112,67,0.65)">${jellyIcon("mic", 21)}</div>
           <div>
             <div style="font-size:14.5px;font-weight:600">${esc(state.audioLevel.device_name)}</div>
             <div style="font-size:12px;color:var(--text-mut)">Default Windows device · 16 kHz mono PCM f32</div>
@@ -713,7 +721,7 @@ function renderAudio(el) {
                 <div style="font-size:13.5px;font-weight:${state.config.recording_mode === k ? "600" : "400"}">${t}</div>
                 <div style="font-size:11.5px;color:var(--text-mut)">${d}</div>
               </div>
-              <span style="color:var(--lime);font-weight:700">${state.config.recording_mode === k ? "✓" : ""}</span>
+              <span>${state.config.recording_mode === k ? jellyIcon("check", 16) : ""}</span>
             </div>`).join("")}
         <div class="toggle-row" style="margin-top:4px">
           <span style="font-size:13px;color:var(--text-sec)">Subtle start &amp; stop chime</span>
@@ -982,5 +990,6 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !document.getElementById("modalBackdrop").classList.contains("hidden")) closeModal();
 });
 
+hydrateJelly(document);
 render();
 send("init");

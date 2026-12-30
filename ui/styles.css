@@ -59,6 +59,22 @@ html, body {
 
 .mono { font-family: var(--font-mono); }
 .hidden { display: none !important; }
+.jelly-ico { display: block; flex-shrink: 0; }
+.nav-j { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; flex-shrink: 0; }
+.j-back { transform: rotate(90deg); }
+.j-fwd { transform: rotate(-90deg); }
+.j-muted { opacity: 0.42; filter: grayscale(0.7); }
+.brand-mark .jelly-ico rect { fill: #FFFFFF !important; }
+.mic-orb-inner .jelly-ico rect { fill: #FFFFFF !important; }
+.mic-orb-inner .jelly-ico path[stroke="#48B5FF"] { stroke: #FFFFFF !important; }
+.mic-orb-inner .jelly-ico path[stroke="white"] { stroke: rgba(255, 95, 45, 0.88) !important; }
+.play-orb .jelly-ico circle { fill: transparent !important; }
+.stop-ico .jelly-ico circle { fill: transparent !important; }
+.nav-arrows .jelly-ico path { stroke: currentColor !important; }
+#winClose .jelly-ico path { stroke: currentColor !important; }
+.btn-lime .jelly-ico circle { fill: #142100 !important; }
+.btn-lime .jelly-ico rect { fill: #142100 !important; }
+.btn-lime .jelly-ico path[stroke="white"] { stroke: #C6F432 !important; }
 
 .ambient-bg {
   position: fixed;
