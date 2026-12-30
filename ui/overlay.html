@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>TinyASR Overlay</title>
+  <style>
+    :root {
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      --shadow-pill: 0 4px 14px rgba(0, 0, 0, 0.08);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      font-family: "Inter", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 12px 12px;
+      animation: pillEnter 220ms var(--ease) both;
+      transition: opacity 150ms var(--ease), transform 150ms var(--ease);
+    }
+    .wrap.is-leaving {
+      opacity: 0;
+      transform: translateY(-8px) scale(0.96);
+    }
+    @keyframes pillEnter {
+      from { opacity: 0; transform: translateY(-10px) scale(0.95); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    @keyframes chipEnter {
+      from { opacity: 0; transform: translateY(-4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .pill-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .pill-circle {
+      width: 50px;
+      height: 50px;
+      border-radius: 25px;
+      background: #FFFFFF;
+      border: 1.2px solid #E5E7EB;
+      box-shadow: var(--shadow-pill);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition: transform 120ms var(--ease), background-color 120ms var(--ease), border-color 120ms var(--ease);
+    }
+    .pill-circle:hover { background: #F9FAFB; border-color: #D1D5DB; }
+    .pill-circle:active { transform: scale(0.92); }
+    .x-ico {
+      position: relative;
+      width: 14px;
+      height: 14px;
+      display: block;
+    }
+    .x-ico::before, .x-ico::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 14px;
+      height: 2.2px;
+      border-radius: 2px;
+      background: #18181B;
+    }
+    .x-ico::before { transform: translate(-50%, -50%) rotate(45deg); }
+    .x-ico::after { transform: translate(-50%, -50%) rotate(-45deg); }
+    .chk-ico {
+      width: 14px;
+      height: 8px;
+      border-left: 2.3px solid #18181B;
+      border-bottom: 2.3px solid #18181B;
+      transform: rotate(-45deg) translate(1px, -1px);
+      display: block;
+    }
+    .capsule {
+      position: relative;
+      width: 112px;
+      height: 50px;
+      border-radius: 25px;
+      background: #FEECEB;
+      border: 1px solid #F6CBC8;
+      box-shadow: var(--shadow-pill);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .wave {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      height: 24px;
+    }
+    .bar {
+      width: 4px;
+      height: 24px;
+      border-radius: 2px;
+      background: #E03131;
+      transform-origin: center;
+      transform: scaleY(0.38);
+      transition: transform 90ms linear;
+      will-change: transform;
+    }
+    .arc {
+      position: absolute;
+      inset: -1px;
+      width: calc(100% + 2px);
+      height: calc(100% + 2px);
+      pointer-events: none;
+    }
+    .arc-path {
+      fill: none;
+      stroke: #E03131;
+      stroke-width: 2.8;
+      stroke-linecap: round;
+      stroke-dasharray: 100;
+      stroke-dashoffset: 92;
+      transition: stroke-dashoffset 120ms linear;
+    }
+    .chip {
+      padding: 8px 16px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.96);
+      border: 1px solid #E5E7EB;
+      color: #18181B;
+      font-size: 13px;
+      font-weight: 400;
+      line-height: 1.42;
+      text-align: center;
+      max-width: 520px;
+      max-height: 62px;
+      overflow: hidden;
+      word-wrap: break-word;
+      box-shadow: var(--shadow-pill);
+      animation: chipEnter 160ms var(--ease) both;
+    }
+    .chip.hidden { display: none; }
+    .draft { color: #6B7280; }
+  </style>
+</head>
+<body>
+  <div class="wrap" id="wrap">
+    <div class="pill-row">
+      <button class="pill-circle" id="cancelBtn" title="Cancel (Esc)" aria-label="Cancel">
+        <span class="x-ico"></span>
+      </button>
+      <div class="capsule">
+        <div class="wave" id="wave">
+          <span class="bar"></span><span class="bar"></span><span class="bar"></span><span class="bar"></span><span class="bar"></span>
+        </div>
+        <svg class="arc" viewBox="0 0 112 50" aria-hidden="true">
+          <path class="arc-path" id="arcPath" pathLength="100"
+            d="M 110.5 25 A 23.5 23.5 0 0 1 87 48.5 L 25 48.5 A 23.5 23.5 0 0 1 25 1.5 L 87 1.5 A 23.5 23.5 0 0 1 110.5 25 Z" />
+        </svg>
+      </div>
+      <button class="pill-circle" id="confirmBtn" title="Stop &amp; paste" aria-label="Stop and paste">
+        <span class="chk-ico"></span>
+      </button>
+    </div>
+    <div class="chip hidden" id="chip"></div>
+  </div>
+
+  <script>
+    const send = (cmd) => {
+      if (window.ipc && typeof window.ipc.postMessage === "function") {
+        window.ipc.postMessage(JSON.stringify({ cmd, payload: {} }));
+      }
+    };
+    const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const bars = Array.from(document.querySelectorAll("#wave .bar"));
+    const arc = document.getElementById("arcPath");
+    const chip = document.getElementById("chip");
+    const wrap = document.getElementById("wrap");
+    const t0 = Date.now();
+    let level = 0.45;
+    const shape = [0.55, 0.9, 0.65, 1.0, 0.7];
+
+    const timer = setInterval(() => {
+      const elapsed = (Date.now() - t0) / 1000;
+      const pct = Math.min(1, Math.max(0.08, elapsed / 60));
+      arc.style.strokeDashoffset = String(Math.round((1 - pct) * 100));
+      const t = Date.now() / 110;
+      bars.forEach((b, i) => {
+        const amp = Math.sin(t + i * 1.15) * 0.5 + 0.5;
+        const s = Math.max(0.25, Math.min(1.0, 0.25 + amp * 0.75 * shape[i] * (0.4 + level * 0.7)));
+        b.style.transform = `scaleY(${s.toFixed(2)})`;
+      });
+    }, 80);
+
+    document.getElementById("cancelBtn").onclick = () => send("cancel_recording");
+    document.getElementById("confirmBtn").onclick = () => send("stop_recording");
+
+    window.__tinyasrEvent = (name, data) => {
+      if (name === "audio_level" && data && typeof data.level_01 === "number") {
+        level = data.level_01;
+      } else if (name === "partial_text" && data) {
+        const s = (data.solid || "").trim();
+        const d = (data.draft || "").trim();
+        if (!s && !d) {
+          chip.classList.add("hidden");
+          chip.innerHTML = "";
+        } else {
+          chip.classList.remove("hidden");
+          chip.innerHTML = `${esc(s)}${s && d ? " " : ""}${d ? `<span class="draft">${esc(d)}</span>` : ""}`;
+        }
+      } else if (name === "pill_leave") {
+        clearInterval(timer);
+        wrap.classList.add("is-leaving");
+      }
+    };
+  </script>
+</body>
+</html>

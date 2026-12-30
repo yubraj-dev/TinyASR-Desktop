@@ -906,87 +906,26 @@ function render() {
   }
 }
 
-let overlayHideTimer = null;
-
-function setLiveTranscript(solid, draft) {
-  const chip = document.getElementById("loText");
-  if (!chip) return;
-  const s = (solid || "").trim();
-  const d = (draft || "").trim();
-  if (!s && !d) {
-    chip.classList.add("hidden");
-    chip.innerHTML = "";
-    return;
-  }
-  chip.classList.remove("hidden");
-  chip.innerHTML = `${esc(s)}${s && d ? " " : ""}${d ? `<span class="lo-draft">${esc(d)}</span>` : ""}`;
-}
-
-function showOverlay() {
-  const ov = document.getElementById("liveOverlay");
-  clearTimeout(overlayHideTimer);
-  ov.classList.remove("is-leaving", "hidden");
-}
-
-function hideOverlay() {
-  const ov = document.getElementById("liveOverlay");
-  if (ov.classList.contains("hidden")) return;
-  ov.classList.add("is-leaving");
-  clearTimeout(overlayHideTimer);
-  overlayHideTimer = setTimeout(() => {
-    ov.classList.add("hidden");
-    ov.classList.remove("is-leaving");
-    setLiveTranscript("", "");
-  }, 190);
-}
+function setLiveTranscript() {}
+function showOverlay() {}
+function hideOverlay() {}
 
 function startRecording() {
   if (state.recording) return;
   state.recording = true;
-  state.recStartMs = Date.now();
-  setLiveTranscript("", "");
-  showOverlay();
-  const bars = document.querySelectorAll("#loWave .bar");
-  const arc = document.getElementById("recArcPath");
-  const maxSec = 60;
-  const updateWave = () => {
-    const elapsed = (Date.now() - state.recStartMs) / 1000;
-    const pct = Math.min(1, Math.max(0.08, elapsed / maxSec));
-    if (arc) arc.style.strokeDashoffset = String(Math.round((1 - pct) * 100));
-    const lvl = state.audioLevel.level_01 || 0.45;
-    const t = Date.now() / 110;
-    const shape = [0.55, 0.9, 0.65, 1.0, 0.7];
-    bars.forEach((b, i) => {
-      const amp = Math.sin(t + i * 1.15) * 0.5 + 0.5;
-      const scale = Math.max(0.25, Math.min(1.0, 0.25 + amp * 0.75 * shape[i] * (0.45 + lvl * 0.65)));
-      b.style.transform = `scaleY(${scale.toFixed(2)})`;
-    });
-  };
-  updateWave();
-  clearInterval(state.recTimer);
-  state.recTimer = setInterval(updateWave, 80);
   send("start_recording");
 }
 
 function stopRecording() {
   if (!state.recording) return;
   state.recording = false;
-  clearInterval(state.recTimer);
-  if (hasIpc()) {
-    send("stop_recording");
-  } else {
-    hideOverlay();
-    showToast("Dictation saved & copied to clipboard");
-  }
+  send("stop_recording");
 }
 
 function cancelRecording() {
   if (!state.recording) return;
   state.recording = false;
-  clearInterval(state.recTimer);
-  hideOverlay();
   send("cancel_recording");
-  showToast("Recording cancelled");
 }
 
 window.__tinyasrEvent = (name, data) => {
@@ -1106,8 +1045,10 @@ document.querySelectorAll("[data-drag='true']").forEach((el) => {
     send("win_drag");
   };
 });
-document.getElementById("loStopBtn").onclick = stopRecording;
-document.getElementById("loCancelBtn").onclick = cancelRecording;
+const loStopEl = document.getElementById("loStopBtn");
+if (loStopEl) loStopEl.onclick = stopRecording;
+const loCancelEl = document.getElementById("loCancelBtn");
+if (loCancelEl) loCancelEl.onclick = cancelRecording;
 document.getElementById("toastUndo").onclick = () => {
   if (state.lastDeleted) {
     const it = state.lastDeleted;

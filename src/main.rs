@@ -38,6 +38,8 @@ enum UserEvent {
     HotkeyPasteLast,
     RebindHotkeys,
     ShowWindow,
+    ShowPill,
+    HidePill,
     QuitApp,
     TrayTooltip(String),
 }
@@ -254,6 +256,7 @@ fn begin_live_dictation(state: Arc<SharedState>, proxy: EventLoopProxy<UserEvent
     state.live_cancel.store(false, Ordering::SeqCst);
     state.audio.begin_capture();
     let _ = proxy.send_event(UserEvent::TrayTooltip("TinyASR — Recording…".to_string()));
+    let _ = proxy.send_event(UserEvent::ShowPill);
     push_js_event(&proxy, "recording", &serde_json::json!({ "active": true }));
 
     let cfg = state.config.lock().map(|c| c.clone()).unwrap_or_default();
@@ -287,12 +290,14 @@ fn begin_live_dictation(state: Arc<SharedState>, proxy: EventLoopProxy<UserEvent
 
         if cancel_flag.load(Ordering::SeqCst) {
             let _ = px_bg.send_event(UserEvent::TrayTooltip(format!("TinyASR — Ready ({})", cfg.hotkey_dictate)));
+            let _ = px_bg.send_event(UserEvent::HidePill);
             push_js_event(&px_bg, "decoding", &serde_json::json!({ "active": false }));
             push_js_event(&px_bg, "recording", &serde_json::json!({ "active": false, "cancelled": true }));
             return;
         }
 
         let _ = px_bg.send_event(UserEvent::TrayTooltip(format!("TinyASR — Ready ({})", cfg.hotkey_dictate)));
+        let _ = px_bg.send_event(UserEvent::HidePill);
         push_js_event(&px_bg, "decoding", &serde_json::json!({ "active": false }));
 
         if !res.ok {
@@ -595,6 +600,80 @@ fn handle_ipc(raw: &str, state: Arc<SharedState>, proxy: EventLoopProxy<UserEven
     }
 }
 
+fn build_pill_window(
+    target: &tao::event_loop::EventLoopWindowTarget<UserEvent>,
+    ref_win: &Window,
+    st_ref: &Arc<SharedState>,
+    px_ref: &EventLoopProxy<UserEvent>,
+) -> (Window, wry::WebView) {
+    let pill_w = 560.0_f64;
+    let pill_h = 148.0_f64;
+
+    let mut pos = tao::dpi::LogicalPosition::new(400.0_f64, 18.0_f64);
+    if let Some(m) = ref_win.primary_monitor().or_else(|| ref_win.current_monitor()) {
+        let scale = m.scale_factor();
+        let mx = m.position().x as f64 / scale;
+        let my = m.position().y as f64 / scale;
+        let mw = m.size().width as f64 / scale;
+        pos = tao::dpi::LogicalPosition::new(mx + (mw - pill_w) / 2.0, my + 18.0);
+    }
+
+    #[cfg(target_os = "windows")]
+    let win = {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        WindowBuilder::new()
+            .with_title("TinyASR Pill")
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_always_on_top(true)
+            .with_resizable(false)
+            .with_focused(false)
+            .with_skip_taskbar(true)
+            .with_inner_size(tao::dpi::LogicalSize::new(pill_w, pill_h))
+            .with_position(pos)
+            .build(target)
+            .expect("Failed to create overlay pill window")
+    };
+    #[cfg(not(target_os = "windows"))]
+    let win = WindowBuilder::new()
+        .with_title("TinyASR Pill")
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_always_on_top(true)
+        .with_resizable(false)
+        .with_focused(false)
+        .with_inner_size(tao::dpi::LogicalSize::new(pill_w, pill_h))
+        .with_position(pos)
+        .build(target)
+        .expect("Failed to create overlay pill window");
+
+    #[cfg(target_os = "windows")]
+    {
+        use tao::platform::windows::WindowExtWindows;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        };
+        unsafe {
+            let hwnd = win.hwnd() as _;
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | (WS_EX_NOACTIVATE as isize) | (WS_EX_TOOLWINDOW as isize));
+        }
+    }
+
+    let st_ipc = st_ref.clone();
+    let px_ipc = px_ref.clone();
+    let webview = WebViewBuilder::new()
+        .with_transparent(true)
+        .with_html(include_str!("../ui/overlay.html"))
+        .with_ipc_handler(move |req| {
+            handle_ipc(req.body(), st_ipc.clone(), px_ipc.clone());
+        })
+        .build(&win)
+        .expect("Failed to initialize overlay pill WebView2");
+
+    (win, webview)
+}
+
 fn build_webview(
     win: &Window,
     html_ref: &Arc<String>,
@@ -649,7 +728,9 @@ fn main() {
             .replace("/*__SCRIPT__*/", include_str!("../ui/app.js")),
     );
 
+    let main_win_id = window.id();
     let mut webview_opt: Option<wry::WebView> = Some(build_webview(&window, &html, &state, &proxy));
+    let mut pill_opt: Option<(Window, wry::WebView)> = None;
 
     let tray_menu = Menu::new();
     let item_open = MenuItem::new("Open TinyASR", true, None);
@@ -772,7 +853,7 @@ fn main() {
         }
     });
 
-    event_loop.run(move |event, _, control_flow| {
+    event_loop.run(move |event, event_loop_target, control_flow| {
         let _keep_hk = &hk_manager;
         let _keep_tray = &tray_icon;
         *control_flow = ControlFlow::Wait;
@@ -783,6 +864,17 @@ fn main() {
                 if let Some(ref webview) = webview_opt {
                     let _ = webview.evaluate_script(&script);
                 }
+                if let Some((_, ref pill_wv)) = pill_opt {
+                    let _ = pill_wv.evaluate_script(&script);
+                }
+            }
+            Event::UserEvent(UserEvent::ShowPill) => {
+                if pill_opt.is_none() {
+                    pill_opt = Some(build_pill_window(event_loop_target, &window, &state, &proxy));
+                }
+            }
+            Event::UserEvent(UserEvent::HidePill) => {
+                pill_opt = None;
             }
             Event::UserEvent(UserEvent::ShowWindow) => {
                 if webview_opt.is_none() {
@@ -794,6 +886,7 @@ fn main() {
             }
             Event::UserEvent(UserEvent::QuitApp) => {
                 state.audio.set_monitoring(false);
+                pill_opt = None;
                 webview_opt = None;
                 *control_flow = ControlFlow::Exit;
             }
@@ -894,12 +987,15 @@ fn main() {
                 }
             }
             Event::WindowEvent {
+                window_id,
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                state.audio.set_monitoring(false);
-                webview_opt = None;
-                window.set_visible(false);
+                if window_id == main_win_id {
+                    state.audio.set_monitoring(false);
+                    webview_opt = None;
+                    window.set_visible(false);
+                }
             }
             _ => {}
         }
