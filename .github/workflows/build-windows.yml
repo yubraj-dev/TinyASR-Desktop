@@ -1,0 +1,38 @@
+name: Build Windows Desktop App
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary (TinyASR-Desktop.exe)
+        run: cargo build --release
+
+      - name: Stage release artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/tinyasr-desktop.exe dist/TinyASR-Desktop.exe
+          Get-Item dist/TinyASR-Desktop.exe | Select-Object Name, Length
+
+      - name: Upload TinyASR-Desktop.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TinyASR-Desktop-Windows
+          path: dist/TinyASR-Desktop.exe
+          retention-days: 30

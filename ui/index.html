@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>TinyASR Desktop</title>
+  <style>/*__STYLES__*/</style>
+</head>
+<body>
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="blob blob-warm"></div>
+    <div class="blob blob-mist"></div>
+    <div class="blob blob-pine"></div>
+  </div>
+
+  <div class="glass-window" id="appWindow">
+    <aside class="sidebar">
+      <div class="sb-top">
+        <div class="brand-row" data-drag="true">
+          <div class="brand-mark">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></svg>
+          </div>
+          <span class="brand-name">TinyASR</span>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-label">Workspace</div>
+          <button class="nav-item active" data-view="home" data-accent="orange">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+            <span>Home</span>
+          </button>
+          <button class="nav-item" data-view="history" data-accent="blue">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>
+            <span>History</span>
+          </button>
+          <button class="nav-item" data-view="files" data-accent="amber">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+            <span>Files</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-label">System</div>
+          <button class="nav-item" data-view="models" data-accent="violet">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+            <span>Models</span>
+          </button>
+          <button class="nav-item" data-view="audio" data-accent="teal">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+            <span>Audio</span>
+          </button>
+          <button class="nav-item" data-view="settings" data-accent="sky">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/><line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/><line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/><circle cx="12" cy="4" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="14" cy="20" r="2"/></svg>
+            <span>Settings</span>
+          </button>
+        </div>
+
+        <div class="nav-group hidden" id="advancedNavGroup">
+          <div class="nav-label">Advanced</div>
+          <button class="nav-item" data-view="trace" data-accent="lime">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            <span>Trace</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="engine-pill" id="enginePill">
+        <div class="engine-row">
+          <span class="engine-status"><i class="dot-lime"></i> Engine ready</span>
+          <span class="mono-lime">EN + HI</span>
+        </div>
+        <div class="engine-meta" id="engineMeta">INT4 · 42.0 / 128 MB RAM</div>
+      </div>
+    </aside>
+
+    <main class="main-pane">
+      <header class="topbar" data-drag="true">
+        <div class="nav-arrows">
+          <button id="navBack" title="Back">‹</button>
+          <button id="navFwd" title="Forward">›</button>
+        </div>
+        <div class="topbar-center" id="topbarCenter"></div>
+        <div class="win-controls">
+          <button id="winMin" title="Minimize" aria-label="Minimize">
+            <span class="wc-min"></span>
+          </button>
+          <button id="winMax" title="Maximize" aria-label="Maximize">
+            <span class="wc-max"></span>
+          </button>
+          <button id="winClose" title="Close" aria-label="Close">✕</button>
+        </div>
+      </header>
+
+      <section class="view-container" id="viewContainer"></section>
+    </main>
+  </div>
+
+  <!-- Single unified preview-first Live Dictation Overlay -->
+  <div class="live-overlay hidden" id="liveOverlay">
+    <div class="glow-ember"></div>
+    <div class="glow-lime"></div>
+    <div class="lo-top">
+      <div class="lo-left">
+        <i class="rec-dot"></i>
+        <div class="lo-wave" id="loWave"></div>
+        <span class="mono lo-time" id="loTime">0:00 · EN</span>
+      </div>
+      <span class="lo-hint">Preview first · Release Ctrl+Space to paste</span>
+    </div>
+    <div class="lo-text" id="loText">Listening for speech…</div>
+    <div class="lo-bot">
+      <span class="mono lo-cancel">Esc to cancel</span>
+      <button class="btn-stop" id="loStopBtn">
+        <span class="stop-sq"></span> Stop &amp; paste
+      </button>
+    </div>
+  </div>
+
+  <!-- Toast / Undo bar -->
+  <div class="toast hidden" id="toastBar">
+    <span id="toastMsg">Saved</span>
+    <button class="toast-undo hidden" id="toastUndo">Undo (5s)</button>
+  </div>
+
+  <!-- Modal (Onboarding / Delete Confirm / Recovery / Offline Conflict) -->
+  <div class="modal-backdrop hidden" id="modalBackdrop">
+    <div class="modal-sheet" id="modalSheet"></div>
+  </div>
+
+  <script>/*__SCRIPT__*/</script>
+</body>
+</html>

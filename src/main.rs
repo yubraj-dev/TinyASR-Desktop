@@ -1,0 +1,482 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod audio;
+mod clipboard;
+mod config;
+mod engine;
+mod models;
+
+use audio::AudioMonitor;
+use config::{count_words, load_config, load_history, save_config, save_history, AppConfig, TranscriptItem};
+use global_hotkey::{
+    hotkey::{Code, HotKey, Modifiers},
+    GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
+};
+use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tao::{
+    event::{Event, StartCause, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
+    window::{Window, WindowBuilder},
+};
+use wry::WebViewBuilder;
+
+#[derive(Debug, Clone)]
+enum UserEvent {
+    EvalJs(String),
+    WinAction(String),
+    SetTransparency(bool),
+    HotkeyToggleRecord,
+    HotkeyPasteLast,
+}
+
+#[derive(Debug, Deserialize)]
+struct IpcMessage {
+    cmd: String,
+    #[serde(default)]
+    payload: serde_json::Value,
+}
+
+#[derive(Debug, Serialize)]
+struct InitPayload {
+    config: AppConfig,
+    history: Vec<TranscriptItem>,
+    devices: Vec<String>,
+    models: Vec<models::ModelPackInfo>,
+    stats: engine::EngineStats,
+}
+
+struct SharedState {
+    config: Mutex<AppConfig>,
+    history: Mutex<Vec<TranscriptItem>>,
+    audio: AudioMonitor,
+    is_recording: Mutex<bool>,
+}
+
+fn push_js_event(proxy: &EventLoopProxy<UserEvent>, event_name: &str, data: &serde_json::Value) {
+    if let Ok(json) = serde_json::to_string(data) {
+        let script = format!("window.__tinyasrEvent && window.__tinyasrEvent({:?}, {});", event_name, json);
+        let _ = proxy.send_event(UserEvent::EvalJs(script));
+    }
+}
+
+fn apply_vibrancy(window: &Window, reduce_transparency: bool) {
+    #[cfg(target_os = "windows")]
+    {
+        if reduce_transparency {
+            let _ = window_vibrancy::clear_acrylic(window);
+            let _ = window_vibrancy::clear_blur(window);
+        } else if window_vibrancy::apply_acrylic(window, Some((10, 12, 16, 150))).is_err() {
+            let _ = window_vibrancy::apply_blur(window, Some((10, 12, 16, 165)));
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (window, reduce_transparency);
+    }
+}
+
+fn current_hhmm() -> String {
+    #[cfg(target_os = "windows")]
+    {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let mins = (secs / 60) % 60;
+        let hrs = (secs / 3600) % 24;
+        format!("{:02}:{:02}", hrs, mins)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        "17:30".to_string()
+    }
+}
+
+fn handle_ipc(raw: &str, state: Arc<SharedState>, proxy: EventLoopProxy<UserEvent>) {
+    let Ok(msg) = serde_json::from_str::<IpcMessage>(raw) else {
+        return;
+    };
+
+    match msg.cmd.as_str() {
+        "init" => {
+            let cfg = state.config.lock().map(|c| c.clone()).unwrap_or_default();
+            let hist = state.history.lock().map(|h| h.clone()).unwrap_or_default();
+            let payload = InitPayload {
+                config: cfg,
+                history: hist,
+                devices: AudioMonitor::list_devices(),
+                models: models::catalog(),
+                stats: engine::default_stats(),
+            };
+            if let Ok(val) = serde_json::to_value(payload) {
+                push_js_event(&proxy, "init", &val);
+            }
+        }
+        "win_minimize" => {
+            let _ = proxy.send_event(UserEvent::WinAction("minimize".to_string()));
+        }
+        "win_maximize" => {
+            let _ = proxy.send_event(UserEvent::WinAction("maximize".to_string()));
+        }
+        "win_close" => {
+            let _ = proxy.send_event(UserEvent::WinAction("close".to_string()));
+        }
+        "win_drag" => {
+            let _ = proxy.send_event(UserEvent::WinAction("drag".to_string()));
+        }
+        "save_config" => {
+            if let Ok(new_cfg) = serde_json::from_value::<AppConfig>(msg.payload) {
+                let reduce = new_cfg.reduce_transparency;
+                save_config(&new_cfg);
+                if let Ok(mut c) = state.config.lock() {
+                    *c = new_cfg;
+                }
+                let _ = proxy.send_event(UserEvent::SetTransparency(reduce));
+            }
+        }
+        "toggle_pin" => {
+            if let Some(id) = msg.payload.get("id").and_then(|v| v.as_u64()) {
+                if let Ok(mut hist) = state.history.lock() {
+                    if let Some(item) = hist.iter_mut().find(|i| i.id as u64 == id) {
+                        item.pinned = !item.pinned;
+                    }
+                    save_history(&hist);
+                    if let Ok(val) = serde_json::to_value(&*hist) {
+                        push_js_event(&proxy, "history", &val);
+                    }
+                }
+            }
+        }
+        "delete_item" => {
+            if let Some(id) = msg.payload.get("id").and_then(|v| v.as_u64()) {
+                if let Ok(mut hist) = state.history.lock() {
+                    hist.retain(|i| i.id as u64 != id);
+                    save_history(&hist);
+                    if let Ok(val) = serde_json::to_value(&*hist) {
+                        push_js_event(&proxy, "history", &val);
+                    }
+                }
+            }
+        }
+        "restore_item" => {
+            if let Ok(item) = serde_json::from_value::<TranscriptItem>(msg.payload) {
+                if let Ok(mut hist) = state.history.lock() {
+                    if !hist.iter().any(|i| i.id == item.id) {
+                        hist.insert(0, item);
+                        hist.sort_by(|a, b| b.id.cmp(&a.id));
+                        save_history(&hist);
+                    }
+                    if let Ok(val) = serde_json::to_value(&*hist) {
+                        push_js_event(&proxy, "history", &val);
+                    }
+                }
+            }
+        }
+        "copy_text" => {
+            if let Some(text) = msg.payload.get("text").and_then(|v| v.as_str()) {
+                let res = clipboard::copy_text(text);
+                let ok = res.is_ok();
+                push_js_event(
+                    &proxy,
+                    "toast",
+                    &serde_json::json!({
+                        "kind": if ok { "success" } else { "error" },
+                        "message": if ok { "Copied to clipboard" } else { "Clipboard write failed" }
+                    }),
+                );
+            }
+        }
+        "paste_text" => {
+            if let Some(text) = msg.payload.get("text").and_then(|v| v.as_str()) {
+                let text = text.to_string();
+                let p = proxy.clone();
+                std::thread::spawn(move || match clipboard::paste_at_cursor(&text) {
+                    Ok(_) => push_js_event(
+                        &p,
+                        "toast",
+                        &serde_json::json!({ "kind": "success", "message": "Pasted at cursor" }),
+                    ),
+                    Err(e) if e == "ADMIN_UIPI_BLOCKED" => push_js_event(
+                        &p,
+                        "recovery",
+                        &serde_json::json!({ "kind": "admin_paste", "text": text }),
+                    ),
+                    Err(e) => push_js_event(
+                        &p,
+                        "toast",
+                        &serde_json::json!({ "kind": "error", "message": e }),
+                    ),
+                });
+            }
+        }
+        "start_recording" => {
+            if let Ok(mut rec) = state.is_recording.lock() {
+                *rec = true;
+            }
+            state.audio.begin_capture();
+            push_js_event(&proxy, "recording", &serde_json::json!({ "active": true }));
+        }
+        "cancel_recording" => {
+            if let Ok(mut rec) = state.is_recording.lock() {
+                *rec = false;
+            }
+            let _ = state.audio.end_capture();
+            push_js_event(&proxy, "recording", &serde_json::json!({ "active": false, "cancelled": true }));
+        }
+        "stop_recording" => {
+            if let Ok(mut rec) = state.is_recording.lock() {
+                *rec = false;
+            }
+            let pcm = state.audio.end_capture();
+            let cfg = state.config.lock().map(|c| c.clone()).unwrap_or_default();
+            let (text, cpu_ms) = engine::transcribe_pcm(&pcm, &cfg.active_pack, "en");
+            let words = count_words(&text);
+            let duration_s = ((pcm.len() as f32 / 48000.0).max(1.2) * 10.0).round() / 10.0;
+            let preview = if text.len() > 74 {
+                format!("{}...", &text[..74])
+            } else {
+                text.clone()
+            };
+
+            let new_item = if let Ok(mut hist) = state.history.lock() {
+                let next_id = hist.iter().map(|i| i.id).max().unwrap_or(256) + 1;
+                let item = TranscriptItem {
+                    id: next_id,
+                    title: format!("Quick note #{}", next_id),
+                    text: text.clone(),
+                    preview,
+                    lang: if cfg.active_pack.starts_with("hi-") {
+                        "HI".to_string()
+                    } else {
+                        "EN".to_string()
+                    },
+                    pack: cfg.active_pack.clone(),
+                    duration_s,
+                    words,
+                    speed_x: 128,
+                    cpu_ms,
+                    time_label: current_hhmm(),
+                    date_group: "Today".to_string(),
+                    pinned: false,
+                };
+                hist.insert(0, item.clone());
+                save_history(&hist);
+                if let Ok(val) = serde_json::to_value(&*hist) {
+                    push_js_event(&proxy, "history", &val);
+                }
+                Some(item)
+            } else {
+                None
+            };
+
+            push_js_event(
+                &proxy,
+                "recording",
+                &serde_json::json!({ "active": false, "item": new_item }),
+            );
+            if cfg.auto_paste_on_release {
+                let _ = clipboard::copy_text(&text);
+            }
+        }
+        "download_pack" => {
+            let Some(file) = msg.payload.get("file").and_then(|v| v.as_str()).map(|s| s.to_string()) else {
+                return;
+            };
+            let allow_once = msg
+                .payload
+                .get("allow_once")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let strict_offline = state
+                .config
+                .lock()
+                .map(|c| c.strict_offline_mode)
+                .unwrap_or(false);
+            let p = proxy.clone();
+            std::thread::spawn(move || {
+                let f_prog = file.clone();
+                let p_prog = p.clone();
+                let res = models::download_pack(&file, strict_offline, allow_once, move |pct, got, total| {
+                    push_js_event(
+                        &p_prog,
+                        "download_progress",
+                        &serde_json::json!({
+                            "file": f_prog,
+                            "pct": (pct * 100.0).round() as u32,
+                            "got_mb": (got as f32 / (1024.0 * 1024.0) * 10.0).round() / 10.0,
+                            "total_mb": (total as f32 / (1024.0 * 1024.0) * 10.0).round() / 10.0
+                        }),
+                    );
+                });
+                match res {
+                    Ok(sha) => {
+                        let cat = models::catalog();
+                        push_js_event(
+                            &p,
+                            "download_done",
+                            &serde_json::json!({ "file": file, "sha256": &sha[..12], "models": cat }),
+                        );
+                    }
+                    Err(e) if e == "OFFLINE_MODE" => {
+                        push_js_event(
+                            &p,
+                            "recovery",
+                            &serde_json::json!({ "kind": "offline_conflict", "file": file }),
+                        );
+                    }
+                    Err(e) => {
+                        push_js_event(
+                            &p,
+                            "recovery",
+                            &serde_json::json!({ "kind": "download_failed", "file": file, "error": e }),
+                        );
+                    }
+                }
+            });
+        }
+        "remove_pack" => {
+            if let Some(file) = msg.payload.get("file").and_then(|v| v.as_str()) {
+                let _ = models::remove_pack(file);
+                if let Ok(val) = serde_json::to_value(models::catalog()) {
+                    push_js_event(&proxy, "models", &val);
+                }
+            }
+        }
+        "open_privacy_settings" => {
+            #[cfg(target_os = "windows")]
+            let _ = std::process::Command::new("cmd")
+                .args(["/C", "start", "ms-settings:privacy-microphone"])
+                .spawn();
+        }
+        _ => {}
+    }
+}
+
+fn main() {
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    let cfg = load_config();
+    let hist = load_history();
+    let audio = AudioMonitor::start();
+    let state = Arc::new(SharedState {
+        config: Mutex::new(cfg.clone()),
+        history: Mutex::new(hist),
+        audio: audio.clone(),
+        is_recording: Mutex::new(false),
+    });
+
+    let window = WindowBuilder::new()
+        .with_title("TinyASR")
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_inner_size(tao::dpi::LogicalSize::new(1220.0, 768.0))
+        .with_min_inner_size(tao::dpi::LogicalSize::new(980.0, 640.0))
+        .build(&event_loop)
+        .expect("Failed to create TinyASR window");
+
+    apply_vibrancy(&window, cfg.reduce_transparency);
+
+    let html = include_str!("../ui/index.html")
+        .replace("/*__STYLES__*/", include_str!("../ui/styles.css"))
+        .replace("/*__SCRIPT__*/", include_str!("../ui/app.js"));
+
+    let st_ipc = state.clone();
+    let px_ipc = proxy.clone();
+    let webview = WebViewBuilder::new()
+        .with_transparent(true)
+        .with_html(html)
+        .with_ipc_handler(move |req| {
+            handle_ipc(req.body(), st_ipc.clone(), px_ipc.clone());
+        })
+        .build(&window)
+        .expect("Failed to initialize WebView2");
+
+    let hk_manager = GlobalHotKeyManager::new().ok();
+    let hk_dictate = HotKey::new(Some(Modifiers::CONTROL), Code::Space);
+    let hk_paste = HotKey::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyV);
+    let hk_dictate_id = hk_dictate.id();
+    let hk_paste_id = hk_paste.id();
+    if let Some(ref mgr) = hk_manager {
+        let _ = mgr.register(hk_dictate);
+        let _ = mgr.register(hk_paste);
+    }
+
+    let px_hk = proxy.clone();
+    std::thread::spawn(move || {
+        let rx = GlobalHotKeyEvent::receiver();
+        loop {
+            if let Ok(ev) = rx.recv() {
+                if ev.state == HotKeyState::Pressed {
+                    if ev.id == hk_dictate_id {
+                        let _ = px_hk.send_event(UserEvent::HotkeyToggleRecord);
+                    } else if ev.id == hk_paste_id {
+                        let _ = px_hk.send_event(UserEvent::HotkeyPasteLast);
+                    }
+                }
+            }
+        }
+    });
+
+    let px_aud = proxy.clone();
+    let aud_bg = audio.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(90));
+        let snap = aud_bg.snapshot();
+        if let Ok(val) = serde_json::to_value(snap) {
+            push_js_event(&px_aud, "audio_level", &val);
+        }
+    });
+
+    event_loop.run(move |event, _, control_flow| {
+        *control_flow = ControlFlow::Wait;
+
+        match event {
+            Event::NewEvents(StartCause::Init) => {}
+            Event::UserEvent(UserEvent::EvalJs(script)) => {
+                let _ = webview.evaluate_script(&script);
+            }
+            Event::UserEvent(UserEvent::WinAction(action)) => match action.as_str() {
+                "minimize" => window.set_minimized(true),
+                "maximize" => window.set_maximized(!window.is_maximized()),
+                "drag" => {
+                    let _ = window.drag_window();
+                }
+                "close" => *control_flow = ControlFlow::Exit,
+                _ => {}
+            },
+            Event::UserEvent(UserEvent::SetTransparency(reduce)) => {
+                apply_vibrancy(&window, reduce);
+            }
+            Event::UserEvent(UserEvent::HotkeyToggleRecord) => {
+                let now_rec = if let Ok(mut r) = state.is_recording.lock() {
+                    *r = !*r;
+                    *r
+                } else {
+                    false
+                };
+                if now_rec {
+                    state.audio.begin_capture();
+                    push_js_event(&proxy, "recording", &serde_json::json!({ "active": true }));
+                } else {
+                    let raw = serde_json::json!({ "cmd": "stop_recording", "payload": {} }).to_string();
+                    handle_ipc(&raw, state.clone(), proxy.clone());
+                }
+            }
+            Event::UserEvent(UserEvent::HotkeyPasteLast) => {
+                if let Ok(hist) = state.history.lock() {
+                    if let Some(last) = hist.first() {
+                        let _ = clipboard::paste_at_cursor(&last.text);
+                    }
+                }
+            }
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => *control_flow = ControlFlow::Exit,
+            _ => {}
+        }
+    });
+}
