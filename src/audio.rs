@@ -209,6 +209,19 @@ impl AudioMonitor {
         self.ensure_stream_open();
     }
 
+    pub fn drain_capture_16k(&self) -> Vec<f32> {
+        let raw_mono = self
+            .captured_mono
+            .lock()
+            .map(|mut buf| std::mem::take(&mut *buf))
+            .unwrap_or_default();
+        if raw_mono.is_empty() {
+            return Vec::new();
+        }
+        let src_rate = self.native_rate.lock().map(|r| *r).unwrap_or(16_000);
+        resample_linear(&raw_mono, src_rate, 16_000)
+    }
+
     pub fn end_capture_16k(&self) -> Vec<f32> {
         self.recording.store(false, Ordering::SeqCst);
         let raw_mono = self

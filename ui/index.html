@@ -89,7 +89,7 @@
 
   <!-- Tactile 3-part floating recording overlay pill -->
   <div class="live-overlay hidden" id="liveOverlay">
-    <div class="lo-chip" id="loText">Listening…</div>
+    <div class="lo-chip hidden" id="loText"></div>
     <div class="rec-pill-row">
       <button class="pill-circle" id="loCancelBtn" title="Cancel (Esc)" aria-label="Cancel">
         <span data-jelly="close" data-jsize="14" data-jcls="j-ink"></span>
@@ -99,7 +99,8 @@
           <span class="bar"></span><span class="bar"></span><span class="bar"></span><span class="bar"></span><span class="bar"></span>
         </div>
         <svg class="rec-arc" viewBox="0 0 112 52" aria-hidden="true">
-          <rect class="rec-arc-path" id="recArcPath" x="1.5" y="1.5" width="109" height="49" rx="24.5" pathLength="100" />
+          <path class="rec-arc-path" id="recArcPath" pathLength="100"
+            d="M 110.5 26 A 24.5 24.5 0 0 1 86 50.5 L 26 50.5 A 24.5 24.5 0 0 1 26 1.5 L 86 1.5 A 24.5 24.5 0 0 1 110.5 26 Z" />
         </svg>
       </div>
       <button class="pill-circle" id="loStopBtn" title="Stop &amp; paste" aria-label="Stop and paste">

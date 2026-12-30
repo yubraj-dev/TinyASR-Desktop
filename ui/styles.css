@@ -666,18 +666,22 @@ html, body {
   pointer-events: none;
 }
 .lo-chip {
-  padding: 8px 16px;
-  border-radius: 10px;
+  padding: 10px 16px;
+  border-radius: 12px;
   background: rgba(255, 255, 255, 0.96);
   border: 1px solid var(--border-card);
   color: var(--text-pri);
   font-size: 13px;
   font-weight: 400;
-  max-width: 480px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  line-height: 1.45;
+  text-align: center;
+  max-width: 520px;
+  min-width: 120px;
+  word-wrap: break-word;
   box-shadow: var(--shadow-pill);
-  animation: chipEnter 200ms var(--ease) both;
+  animation: chipEnter 180ms var(--ease) both;
 }
+.lo-draft { color: var(--text-mut); }
 .rec-pill-row {
   display: flex;
   align-items: center;

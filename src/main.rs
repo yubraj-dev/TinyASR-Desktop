@@ -14,7 +14,7 @@ use global_hotkey::{
 };
 use serde::{Deserialize, Serialize};
 use std::sync::{
-    atomic::{AtomicU32, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
     Arc, Mutex,
 };
 use std::time::Duration;
@@ -198,6 +198,8 @@ struct SharedState {
     audio: AudioMonitor,
     engine: engine::EngineState,
     is_recording: Mutex<bool>,
+    live_stop: Arc<AtomicBool>,
+    live_cancel: Arc<AtomicBool>,
 }
 
 fn push_js_event(proxy: &EventLoopProxy<UserEvent>, event_name: &str, data: &serde_json::Value) {
@@ -238,6 +240,129 @@ fn current_hhmm() -> String {
     {
         "17:30".to_string()
     }
+}
+
+fn begin_live_dictation(state: Arc<SharedState>, proxy: EventLoopProxy<UserEvent>) {
+    {
+        let Ok(mut rec) = state.is_recording.lock() else { return; };
+        if *rec {
+            return;
+        }
+        *rec = true;
+    }
+    state.live_stop.store(false, Ordering::SeqCst);
+    state.live_cancel.store(false, Ordering::SeqCst);
+    state.audio.begin_capture();
+    let _ = proxy.send_event(UserEvent::TrayTooltip("TinyASR — Recording…".to_string()));
+    push_js_event(&proxy, "recording", &serde_json::json!({ "active": true }));
+
+    let cfg = state.config.lock().map(|c| c.clone()).unwrap_or_default();
+    let st_bg = state.clone();
+    let px_bg = proxy.clone();
+    let stop_flag = state.live_stop.clone();
+    let cancel_flag = state.live_cancel.clone();
+
+    std::thread::spawn(move || {
+        let res = st_bg.engine.stream_live(
+            &cfg.active_pack,
+            cfg.worker_threads,
+            cfg.strict_offline_mode,
+            || st_bg.audio.drain_capture_16k(),
+            || stop_flag.load(Ordering::SeqCst) || cancel_flag.load(Ordering::SeqCst),
+            |solid, draft| {
+                if !cancel_flag.load(Ordering::SeqCst) {
+                    push_js_event(
+                        &px_bg,
+                        "partial_text",
+                        &serde_json::json!({ "solid": solid, "draft": draft }),
+                    );
+                }
+            },
+        );
+
+        let _ = st_bg.audio.end_capture_16k();
+        if let Ok(mut rec) = st_bg.is_recording.lock() {
+            *rec = false;
+        }
+
+        if cancel_flag.load(Ordering::SeqCst) {
+            let _ = px_bg.send_event(UserEvent::TrayTooltip(format!("TinyASR — Ready ({})", cfg.hotkey_dictate)));
+            push_js_event(&px_bg, "decoding", &serde_json::json!({ "active": false }));
+            push_js_event(&px_bg, "recording", &serde_json::json!({ "active": false, "cancelled": true }));
+            return;
+        }
+
+        let _ = px_bg.send_event(UserEvent::TrayTooltip(format!("TinyASR — Ready ({})", cfg.hotkey_dictate)));
+        push_js_event(&px_bg, "decoding", &serde_json::json!({ "active": false }));
+
+        if !res.ok {
+            push_js_event(&px_bg, "recording", &serde_json::json!({ "active": false, "error": res.text }));
+            push_js_event(&px_bg, "toast", &serde_json::json!({ "kind": "error", "message": res.text }));
+            return;
+        }
+
+        let text = res.text;
+        let words = count_words(&text);
+        let preview = if text.chars().count() > 74 {
+            let s: String = text.chars().take(74).collect();
+            format!("{}...", s)
+        } else {
+            text.clone()
+        };
+
+        let new_item = if let Ok(mut hist) = st_bg.history.lock() {
+            let next_id = hist.iter().map(|i| i.id).max().unwrap_or(256) + 1;
+            let item = TranscriptItem {
+                id: next_id,
+                title: format!("Dictation #{}", next_id),
+                text: text.clone(),
+                preview,
+                lang: res.lang,
+                pack: cfg.active_pack.clone(),
+                duration_s: res.duration_s,
+                words,
+                speed_x: res.speed_x,
+                cpu_ms: res.cpu_ms,
+                time_label: current_hhmm(),
+                date_group: "Today".to_string(),
+                pinned: false,
+            };
+            hist.insert(0, item.clone());
+            save_history(&hist);
+            if let Ok(val) = serde_json::to_value(&*hist) {
+                push_js_event(&px_bg, "history", &val);
+            }
+            item
+        } else {
+            return;
+        };
+
+        if let Ok(st_val) = serde_json::to_value(st_bg.engine.stats()) {
+            push_js_event(&px_bg, "stats", &st_val);
+        }
+
+        if cfg.auto_paste_on_release {
+            match clipboard::paste_at_cursor(&text) {
+                Ok(_) => {}
+                Err(e) if e == "ADMIN_UIPI_BLOCKED" => push_js_event(
+                    &px_bg,
+                    "recovery",
+                    &serde_json::json!({ "kind": "admin_paste", "text": text }),
+                ),
+                Err(_) => {
+                    let _ = clipboard::copy_text(&text);
+                }
+            }
+        } else {
+            let _ = clipboard::copy_text(&text);
+        }
+
+        push_js_event(
+            &px_bg,
+            "recording",
+            &serde_json::json!({ "active": false, "item": new_item }),
+        );
+    });
 }
 
 fn handle_ipc(raw: &str, state: Arc<SharedState>, proxy: EventLoopProxy<UserEvent>) {
@@ -366,105 +491,23 @@ fn handle_ipc(raw: &str, state: Arc<SharedState>, proxy: EventLoopProxy<UserEven
             }
         }
         "start_recording" => {
-            if let Ok(mut rec) = state.is_recording.lock() {
-                *rec = true;
-            }
-            state.audio.begin_capture();
-            let _ = proxy.send_event(UserEvent::TrayTooltip("TinyASR — Recording…".to_string()));
-            push_js_event(&proxy, "recording", &serde_json::json!({ "active": true }));
+            begin_live_dictation(state, proxy);
         }
         "cancel_recording" => {
+            state.live_cancel.store(true, Ordering::SeqCst);
+            state.live_stop.store(true, Ordering::SeqCst);
             if let Ok(mut rec) = state.is_recording.lock() {
                 *rec = false;
             }
-            let _ = state.audio.end_capture_16k();
-            let _ = proxy.send_event(UserEvent::TrayTooltip("TinyASR — Ready".to_string()));
             push_js_event(&proxy, "recording", &serde_json::json!({ "active": false, "cancelled": true }));
         }
         "stop_recording" => {
-            if let Ok(mut rec) = state.is_recording.lock() {
-                *rec = false;
+            let was_rec = state.is_recording.lock().map(|r| *r).unwrap_or(false);
+            if was_rec {
+                state.live_stop.store(true, Ordering::SeqCst);
+                let _ = proxy.send_event(UserEvent::TrayTooltip("TinyASR — Decoding…".to_string()));
+                push_js_event(&proxy, "decoding", &serde_json::json!({ "active": true }));
             }
-            let pcm_16k = state.audio.end_capture_16k();
-            let cfg = state.config.lock().map(|c| c.clone()).unwrap_or_default();
-            let st_bg = state.clone();
-            let px_bg = proxy.clone();
-
-            let _ = proxy.send_event(UserEvent::TrayTooltip("TinyASR — Decoding…".to_string()));
-            push_js_event(&proxy, "decoding", &serde_json::json!({ "active": true }));
-
-            std::thread::spawn(move || {
-                let res = st_bg
-                    .engine
-                    .transcribe_16k(&pcm_16k, &cfg.active_pack, cfg.worker_threads, cfg.strict_offline_mode);
-                let _ = px_bg.send_event(UserEvent::TrayTooltip("TinyASR — Ready".to_string()));
-                push_js_event(&px_bg, "decoding", &serde_json::json!({ "active": false }));
-
-                if !res.ok {
-                    push_js_event(
-                        &px_bg,
-                        "recording",
-                        &serde_json::json!({ "active": false, "error": res.text }),
-                    );
-                    push_js_event(
-                        &px_bg,
-                        "toast",
-                        &serde_json::json!({ "kind": "error", "message": res.text }),
-                    );
-                    return;
-                }
-
-                let text = res.text;
-                let words = count_words(&text);
-                let preview = if text.chars().count() > 74 {
-                    let s: String = text.chars().take(74).collect();
-                    format!("{}...", s)
-                } else {
-                    text.clone()
-                };
-
-                let new_item = if let Ok(mut hist) = st_bg.history.lock() {
-                    let next_id = hist.iter().map(|i| i.id).max().unwrap_or(256) + 1;
-                    let item = TranscriptItem {
-                        id: next_id,
-                        title: format!("Dictation #{}", next_id),
-                        text: text.clone(),
-                        preview,
-                        lang: res.lang,
-                        pack: cfg.active_pack.clone(),
-                        duration_s: res.duration_s,
-                        words,
-                        speed_x: res.speed_x,
-                        cpu_ms: res.cpu_ms,
-                        time_label: current_hhmm(),
-                        date_group: "Today".to_string(),
-                        pinned: false,
-                    };
-                    hist.insert(0, item.clone());
-                    save_history(&hist);
-                    if let Ok(val) = serde_json::to_value(&*hist) {
-                        push_js_event(&px_bg, "history", &val);
-                    }
-                    Some(item)
-                } else {
-                    None
-                };
-
-                if let Ok(st_val) = serde_json::to_value(st_bg.engine.stats()) {
-                    push_js_event(&px_bg, "stats", &st_val);
-                }
-
-                push_js_event(
-                    &px_bg,
-                    "recording",
-                    &serde_json::json!({ "active": false, "item": new_item }),
-                );
-                if cfg.auto_paste_on_release {
-                    let _ = clipboard::paste_at_cursor(&text);
-                } else {
-                    let _ = clipboard::copy_text(&text);
-                }
-            });
         }
         "download_pack" => {
             let Some(file) = msg.payload.get("file").and_then(|v| v.as_str()).map(|s| s.to_string()) else {
@@ -584,6 +627,8 @@ fn main() {
         audio: audio.clone(),
         engine: engine::EngineState::new(),
         is_recording: Mutex::new(false),
+        live_stop: Arc::new(AtomicBool::new(false)),
+        live_cancel: Arc::new(AtomicBool::new(false)),
     });
 
     let window = WindowBuilder::new()
@@ -830,21 +875,15 @@ fn main() {
                 apply_vibrancy(&window, reduce);
             }
             Event::UserEvent(UserEvent::HotkeyToggleRecord) => {
-                let now_rec = if let Ok(mut r) = state.is_recording.lock() {
-                    *r = !*r;
-                    *r
+                let is_rec = state.is_recording.lock().map(|r| *r).unwrap_or(false);
+                if !is_rec {
+                    begin_live_dictation(state.clone(), proxy.clone());
                 } else {
-                    false
-                };
-                if now_rec {
-                    state.audio.begin_capture();
+                    state.live_stop.store(true, Ordering::SeqCst);
                     if let Some(ref tray) = tray_icon {
-                        let _ = tray.set_tooltip(Some("TinyASR — Recording…"));
+                        let _ = tray.set_tooltip(Some("TinyASR — Decoding…"));
                     }
-                    push_js_event(&proxy, "recording", &serde_json::json!({ "active": true }));
-                } else {
-                    let raw = serde_json::json!({ "cmd": "stop_recording", "payload": {} }).to_string();
-                    handle_ipc(&raw, state.clone(), proxy.clone());
+                    push_js_event(&proxy, "decoding", &serde_json::json!({ "active": true }));
                 }
             }
             Event::UserEvent(UserEvent::HotkeyPasteLast) => {

@@ -908,11 +908,24 @@ function render() {
 
 let overlayHideTimer = null;
 
-function showOverlay(text) {
+function setLiveTranscript(solid, draft) {
+  const chip = document.getElementById("loText");
+  if (!chip) return;
+  const s = (solid || "").trim();
+  const d = (draft || "").trim();
+  if (!s && !d) {
+    chip.classList.add("hidden");
+    chip.innerHTML = "";
+    return;
+  }
+  chip.classList.remove("hidden");
+  chip.innerHTML = `${esc(s)}${s && d ? " " : ""}${d ? `<span class="lo-draft">${esc(d)}</span>` : ""}`;
+}
+
+function showOverlay() {
   const ov = document.getElementById("liveOverlay");
   clearTimeout(overlayHideTimer);
   ov.classList.remove("is-leaving", "hidden");
-  document.getElementById("loText").textContent = text;
 }
 
 function hideOverlay() {
@@ -923,6 +936,7 @@ function hideOverlay() {
   overlayHideTimer = setTimeout(() => {
     ov.classList.add("hidden");
     ov.classList.remove("is-leaving");
+    setLiveTranscript("", "");
   }, 190);
 }
 
@@ -930,7 +944,8 @@ function startRecording() {
   if (state.recording) return;
   state.recording = true;
   state.recStartMs = Date.now();
-  showOverlay("Listening…");
+  setLiveTranscript("", "");
+  showOverlay();
   const bars = document.querySelectorAll("#loWave .bar");
   const arc = document.getElementById("recArcPath");
   const maxSec = 60;
@@ -958,7 +973,6 @@ function stopRecording() {
   state.recording = false;
   clearInterval(state.recTimer);
   if (hasIpc()) {
-    document.getElementById("loText").textContent = "Decoding locally…";
     send("stop_recording");
   } else {
     hideOverlay();
@@ -1010,9 +1024,11 @@ window.__tinyasrEvent = (name, data) => {
   } else if (name === "stats") {
     state.stats = data;
     render();
+  } else if (name === "partial_text") {
+    setLiveTranscript(data.solid, data.draft);
   } else if (name === "decoding") {
     if (data.active) {
-      showOverlay("Decoding locally…");
+      showOverlay();
     } else if (!state.recording) {
       hideOverlay();
     }
