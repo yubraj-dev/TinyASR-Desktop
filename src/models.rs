@@ -6,7 +6,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::Path;
 
-const HF_BASE: &str = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models";
+const HF_TINYASR_BASE: &str = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ModelPackInfo {
@@ -22,17 +22,93 @@ pub struct ModelPackInfo {
 
 pub fn catalog() -> Vec<ModelPackInfo> {
     let dir = models_dir();
-    let entries = vec![
-        ("en-es-it-pt.tzf.gz", "English · Spanish · Italian · Portuguese", 34.0, "128× RT", "pack", "blue"),
-        ("hi-mr-ur.tzf.gz", "Hindi · Marathi · Urdu", 36.2, "119× RT", "pack", "emerald"),
-        ("de-fr-nl-es.tzf.gz", "German · French · Dutch · Spanish", 35.4, "124× RT", "pack", "cyan"),
-        ("tinylid.bin.gz", "Language auto-detection (75 codes)", 4.0, "Instant", "lid", "violet"),
-        ("tinypar.tpar.gz", "Punctuation & paragraph formatter", 0.7, "Instant", "par", "amber"),
-        ("silero_vad.onnx.gz", "Silero VAD speech segmentation", 1.9, "Instant", "vad", "teal"),
+    let entries: Vec<(&str, &str, f32, &str, &str, &str, String)> = vec![
+        (
+            "en-es-it-pt.tzf.gz",
+            "English · Spanish · Italian · Portuguese",
+            34.0,
+            "128× RT",
+            "pack",
+            "blue",
+            format!("{}/en-es-it-pt.tzf.gz", HF_TINYASR_BASE),
+        ),
+        (
+            "hi-mr-ur.tzf.gz",
+            "Hindi · Marathi · Urdu",
+            36.2,
+            "119× RT",
+            "pack",
+            "emerald",
+            format!("{}/hi-mr-ur.tzf.gz", HF_TINYASR_BASE),
+        ),
+        (
+            "de-fr-nl-es.tzf.gz",
+            "German · French · Dutch · Spanish",
+            35.4,
+            "124× RT",
+            "pack",
+            "cyan",
+            format!("{}/de-fr-nl-es.tzf.gz", HF_TINYASR_BASE),
+        ),
+        (
+            "tinylid.bin.gz",
+            "Language auto-detection (75 codes)",
+            4.0,
+            "Instant",
+            "lid",
+            "violet",
+            format!("{}/tinylid.bin.gz", HF_TINYASR_BASE),
+        ),
+        (
+            "tinypar.tpar.gz",
+            "Punctuation & casing formatter",
+            0.7,
+            "Instant",
+            "par",
+            "amber",
+            format!("{}/tinypar.tpar.gz", HF_TINYASR_BASE),
+        ),
+        (
+            "silero_vad.onnx.gz",
+            "Silero VAD speech segmentation",
+            1.9,
+            "Instant",
+            "vad",
+            "teal",
+            format!("{}/silero_vad.onnx.gz", HF_TINYASR_BASE),
+        ),
+        (
+            "nepali-small-q5_1.bin",
+            "Nepali (tuned Whisper Small · Apache 2.0 · GGML)",
+            181.0,
+            "whisper.cpp",
+            "whisper",
+            "amber",
+            "https://huggingface.co/rahulshah63/voiceledger-models/resolve/main/nepali-small-q5_1.bin".to_string(),
+        ),
+        (
+            "ggml-base-q5_1.bin",
+            "Nepali + 98 langs (Whisper Base · GGML)",
+            57.0,
+            "whisper.cpp",
+            "whisper",
+            "blue",
+            "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin".to_string(),
+        ),
+        (
+            "ngo-nepali-asr-v3-q4_k.bin",
+            "Nepali (tuned Whisper Large-v3-Turbo · GGML)",
+            848.1,
+            "whisper.cpp",
+            "whisper",
+            "violet",
+            "https://huggingface.co/nepalgetonline/ngo-nepali-asr-v3/resolve/main/ggml/ngo-nepali-asr-v3-q4_k.bin".to_string(),
+        ),
     ];
+
     entries
         .into_iter()
-        .map(|(file, langs, size_mb, spd, role, color)| ModelPackInfo {
+        .map(|(file, langs, size_mb, spd, role, color, url)| ModelPackInfo {
             file: file.to_string(),
             languages: langs.to_string(),
             size_mb,
@@ -40,9 +116,17 @@ pub fn catalog() -> Vec<ModelPackInfo> {
             role: role.to_string(),
             color: color.to_string(),
             installed: dir.join(file).exists(),
-            url: format!("{}/{}", HF_BASE, file),
+            url,
         })
         .collect()
+}
+
+fn url_for(file: &str) -> String {
+    catalog()
+        .into_iter()
+        .find(|m| m.file == file)
+        .map(|m| m.url)
+        .unwrap_or_else(|| format!("{}/{}", HF_TINYASR_BASE, file))
 }
 
 pub fn download_pack<F>(file: &str, strict_offline: bool, allow_once: bool, mut on_progress: F) -> Result<String, String>
@@ -52,7 +136,7 @@ where
     if strict_offline && !allow_once {
         return Err("OFFLINE_MODE".to_string());
     }
-    let url = format!("{}/{}", HF_BASE, file);
+    let url = url_for(file);
     let dest = models_dir().join(file);
     let tmp = models_dir().join(format!("{}.part", file));
 
@@ -68,7 +152,7 @@ where
     let mut reader = resp.into_reader();
     let mut out = File::create(&tmp).map_err(|e| format!("Cannot create file: {}", e))?;
     let mut hasher = Sha256::new();
-    let mut buf = [0u8; 32 * 1024];
+    let mut buf = [0u8; 64 * 1024];
     let mut downloaded: u64 = 0;
 
     loop {
@@ -93,9 +177,17 @@ where
         }
     }
 
-    if let Err(e) = verify_gzip(&tmp) {
+    let verify_res = if file.ends_with(".gz") {
+        verify_gzip(&tmp)
+    } else if file.ends_with(".bin") {
+        verify_ggml(&tmp)
+    } else {
+        Ok(())
+    };
+
+    if let Err(e) = verify_res {
         let _ = fs::remove_file(&tmp);
-        return Err(format!("Corrupt archive removed: {}", e));
+        return Err(format!("Corrupt model removed: {}", e));
     }
 
     fs::rename(&tmp, &dest).map_err(|e| format!("Finalize error: {}", e))?;
@@ -110,6 +202,20 @@ fn verify_gzip(path: &Path) -> Result<(), String> {
     let n = gz.read(&mut probe).map_err(|e| e.to_string())?;
     if n == 0 {
         return Err("Empty gzip stream".to_string());
+    }
+    Ok(())
+}
+
+fn verify_ggml(path: &Path) -> Result<(), String> {
+    let mut f = File::open(path).map_err(|e| e.to_string())?;
+    let mut magic = [0u8; 4];
+    let n = f.read(&mut magic).map_err(|e| e.to_string())?;
+    if n < 4 {
+        return Err("File too small to be a GGML model".to_string());
+    }
+    let valid = matches!(&magic, b"lmgg" | b"ggml" | b"ggmf" | b"ggjt");
+    if !valid {
+        return Err("Invalid GGML magic header".to_string());
     }
     Ok(())
 }

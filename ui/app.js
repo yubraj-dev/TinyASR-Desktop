@@ -108,7 +108,10 @@ const state = {
     { file: "tinylid.bin.gz", languages: "Language auto-detection (75 codes)", size_mb: 4.0, speed_label: "Instant", role: "lid", installed: true },
     { file: "tinypar.tpar.gz", languages: "Punctuation & casing formatter", size_mb: 0.7, speed_label: "Instant", role: "par", installed: true },
     { file: "de-fr-nl-es.tzf.gz", languages: "German · French · Dutch · Spanish", size_mb: 35.4, speed_label: "124× RT", role: "pack", installed: false },
-    { file: "silero_vad.onnx.gz", languages: "Silero VAD speech segmentation", size_mb: 1.9, speed_label: "Instant", role: "vad", installed: true }
+    { file: "silero_vad.onnx.gz", languages: "Silero VAD speech segmentation", size_mb: 1.9, speed_label: "Instant", role: "vad", installed: true },
+    { file: "nepali-small-q5_1.bin", languages: "Nepali (tuned Whisper Small · Apache 2.0 · GGML)", size_mb: 181.0, speed_label: "whisper.cpp", role: "whisper", installed: false },
+    { file: "ggml-base-q5_1.bin", languages: "Nepali + 98 langs (Whisper Base · GGML)", size_mb: 57.0, speed_label: "whisper.cpp", role: "whisper", installed: false },
+    { file: "ngo-nepali-asr-v3-q4_k.bin", languages: "Nepali (tuned Whisper Large-v3-Turbo · GGML)", size_mb: 848.1, speed_label: "whisper.cpp", role: "whisper", installed: false }
   ],
   downloads: {},
   files: [
@@ -569,7 +572,7 @@ function renderModels(el) {
             <span class="mono" style="font-size:12px;color:var(--text-sec)">${m.size_mb.toFixed(1)} MiB · ${m.speed_label}</span>
             ${dl ? `<span class="mono" style="font-size:12px;color:var(--text-pri)">${dl.pct}%</span>` :
               m.installed
-                ? (m.role === "pack"
+                ? ((m.role === "pack" || m.role === "whisper")
                     ? `<button class="btn ${isAct ? "btn-primary" : ""}" data-use="${m.file}">${isAct ? "Active" : "Set active"}</button>`
                     : `<span style="color:var(--text-sec);font-size:12px;font-weight:500">Loaded</span>`)
                 : `<button class="btn btn-primary" data-dl="${m.file}">Download</button>`}
@@ -581,7 +584,7 @@ function renderModels(el) {
 
     <div class="panel" style="display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--bg-raised)">
       ${jellyIcon("info", 16)}
-      <span style="font-size:12px;color:var(--text-sec)">Nepali uses whisper.cpp (~75–142 MB)</span>
+      <span style="font-size:12px;color:var(--text-sec)">Nepali GGML models are in <strong>Available</strong> — running <code>.bin</code> packs uses <code>whisper-cli.exe</code> (in <code>%APPDATA%\\TinyASR\\bin\\</code> or PATH).</span>
     </div>
   `;
   document.getElementById("importPackBtn").onclick = () => showToast("Drop a .tzf.gz file into %APPDATA%\\TinyASR\\models\\");

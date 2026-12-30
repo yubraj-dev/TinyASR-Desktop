@@ -59,6 +59,131 @@ pub fn detect_simd() -> String {
 }
 
 #[cfg(feature = "real-engine")]
+fn run_whisper_cli(pcm_16k: &[f32], model_file: &str, threads: u32) -> TranscribeResult {
+    let duration_s = ((pcm_16k.len() as f32 / 16_000.0).max(0.1) * 10.0).round() / 10.0;
+    let model_path = models_dir().join(model_file);
+    if !model_path.exists() {
+        return TranscribeResult {
+            text: format!("Model '{}' is not downloaded yet. Open Models → Available.", model_file),
+            lang: "NE".to_string(),
+            duration_s,
+            cpu_ms: 0,
+            speed_x: 0,
+            ok: false,
+        };
+    }
+
+    let local_bin = crate::config::app_data_dir().join("bin").join("whisper-cli.exe");
+    let exe_path = if local_bin.exists() {
+        local_bin
+    } else {
+        std::path::PathBuf::from("whisper-cli.exe")
+    };
+
+    let wav_path = crate::config::app_data_dir().join("tmp_whisper_16k.wav");
+    if let Err(e) = write_wav_16k_mono(&wav_path, pcm_16k) {
+        return TranscribeResult {
+            text: format!("WAV write failed: {}", e),
+            lang: "NE".to_string(),
+            duration_s,
+            cpu_ms: 0,
+            speed_x: 0,
+            ok: false,
+        };
+    }
+
+    let t0 = Instant::now();
+    let mut cmd = std::process::Command::new(&exe_path);
+    cmd.args([
+        "-m",
+        &model_path.to_string_lossy(),
+        "-f",
+        &wav_path.to_string_lossy(),
+        "-l",
+        "ne",
+        "-t",
+        &threads.max(1).to_string(),
+        "-nt",
+        "--no-prints",
+    ]);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output();
+    let _ = std::fs::remove_file(&wav_path);
+
+    let elapsed_ms = (t0.elapsed().as_millis() as u32).max(1);
+    let speed_x = ((duration_s * 1000.0) / elapsed_ms as f32).round().max(1.0) as u32;
+
+    match out {
+        Ok(res) if res.status.success() => {
+            let text = String::from_utf8_lossy(&res.stdout).trim().to_string();
+            if text.is_empty() {
+                TranscribeResult {
+                    text: "No Nepali speech detected.".to_string(),
+                    lang: "NE".to_string(),
+                    duration_s,
+                    cpu_ms: elapsed_ms,
+                    speed_x,
+                    ok: false,
+                }
+            } else {
+                TranscribeResult {
+                    text,
+                    lang: "NE".to_string(),
+                    duration_s,
+                    cpu_ms: elapsed_ms,
+                    speed_x,
+                    ok: true,
+                }
+            }
+        }
+        Ok(res) => TranscribeResult {
+            text: format!("whisper-cli error: {}", String::from_utf8_lossy(&res.stderr).trim()),
+            lang: "NE".to_string(),
+            duration_s,
+            cpu_ms: elapsed_ms,
+            speed_x,
+            ok: false,
+        },
+        Err(_) => TranscribeResult {
+            text: "Nepali model downloaded! Place whisper-cli.exe in %APPDATA%\\TinyASR\\bin\\ (or PATH) to run GGML models.".to_string(),
+            lang: "NE".to_string(),
+            duration_s,
+            cpu_ms: 0,
+            speed_x: 0,
+            ok: false,
+        },
+    }
+}
+
+#[cfg(feature = "real-engine")]
+fn write_wav_16k_mono(path: &std::path::Path, samples: &[f32]) -> Result<(), String> {
+    use std::io::Write;
+    let mut f = File::create(path).map_err(|e| e.to_string())?;
+    let data_bytes = (samples.len() * 2) as u32;
+    f.write_all(b"RIFF").map_err(|e| e.to_string())?;
+    f.write_all(&(36u32 + data_bytes).to_le_bytes()).map_err(|e| e.to_string())?;
+    f.write_all(b"WAVEfmt ").map_err(|e| e.to_string())?;
+    f.write_all(&16u32.to_le_bytes()).map_err(|e| e.to_string())?;
+    f.write_all(&1u16.to_le_bytes()).map_err(|e| e.to_string())?;
+    f.write_all(&1u16.to_le_bytes()).map_err(|e| e.to_string())?;
+    f.write_all(&16_000u32.to_le_bytes()).map_err(|e| e.to_string())?;
+    f.write_all(&32_000u32.to_le_bytes()).map_err(|e| e.to_string())?;
+    f.write_all(&2u16.to_le_bytes()).map_err(|e| e.to_string())?;
+    f.write_all(&16u16.to_le_bytes()).map_err(|e| e.to_string())?;
+    f.write_all(b"data").map_err(|e| e.to_string())?;
+    f.write_all(&data_bytes.to_le_bytes()).map_err(|e| e.to_string())?;
+    for &s in samples {
+        let v = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
+        f.write_all(&v.to_le_bytes()).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "real-engine")]
 fn join_words_slices(slices: &[&[tinyasr::Word]]) -> String {
     let mut out = String::new();
     for words in slices {
@@ -222,6 +347,23 @@ impl EngineState {
         G: Fn() -> bool,
         H: FnMut(&str, &str),
     {
+        if active_pack.ends_with(".bin") {
+            let _ = &mut on_partial;
+            let mut pcm_all: Vec<f32> = Vec::new();
+            while !is_stopped() {
+                let c = next_chunk();
+                if !c.is_empty() {
+                    pcm_all.extend_from_slice(&c);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(120));
+            }
+            let tail = next_chunk();
+            if !tail.is_empty() {
+                pcm_all.extend_from_slice(&tail);
+            }
+            return run_whisper_cli(&pcm_all, active_pack, threads);
+        }
+
         let lang = if active_pack.starts_with("hi-") { "hi" } else { "en" };
         let mut guard = match self.loaded.lock() {
             Ok(g) => g,
