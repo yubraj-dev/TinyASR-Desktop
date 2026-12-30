@@ -377,6 +377,14 @@ fn handle_ipc(raw: &str, state: Arc<SharedState>, proxy: EventLoopProxy<UserEven
                 }
             }
         }
+        "set_mic_monitor" => {
+            let active = msg
+                .payload
+                .get("active")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            state.audio.set_monitoring(active);
+        }
         "open_privacy_settings" => {
             #[cfg(target_os = "windows")]
             let _ = std::process::Command::new("cmd")
@@ -393,7 +401,7 @@ fn main() {
 
     let cfg = load_config();
     let hist = load_history();
-    let audio = AudioMonitor::start();
+    let audio = AudioMonitor::new();
     let state = Arc::new(SharedState {
         config: Mutex::new(cfg.clone()),
         history: Mutex::new(hist),
@@ -456,11 +464,17 @@ fn main() {
 
     let px_aud = proxy.clone();
     let aud_bg = audio.clone();
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_millis(90));
-        let snap = aud_bg.snapshot();
-        if let Ok(val) = serde_json::to_value(snap) {
-            push_js_event(&px_aud, "audio_level", &val);
+    std::thread::spawn(move || {
+        let mut was_active = false;
+        loop {
+            std::thread::sleep(Duration::from_millis(90));
+            let snap = aud_bg.snapshot();
+            if snap.stream_active || was_active {
+                was_active = snap.stream_active;
+                if let Ok(val) = serde_json::to_value(snap) {
+                    push_js_event(&px_aud, "audio_level", &val);
+                }
+            }
         }
     });
 
@@ -473,12 +487,18 @@ fn main() {
                 let _ = webview.evaluate_script(&script);
             }
             Event::UserEvent(UserEvent::WinAction(action)) => match action.as_str() {
-                "minimize" => window.set_minimized(true),
+                "minimize" => {
+                    state.audio.set_monitoring(false);
+                    window.set_minimized(true);
+                }
                 "maximize" => window.set_maximized(!window.is_maximized()),
                 "drag" => {
                     let _ = window.drag_window();
                 }
-                "close" => *control_flow = ControlFlow::Exit,
+                "close" => {
+                    state.audio.set_monitoring(false);
+                    *control_flow = ControlFlow::Exit;
+                }
                 _ => {}
             },
             Event::UserEvent(UserEvent::SetTransparency(reduce)) => {

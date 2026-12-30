@@ -170,6 +170,7 @@ function setView(view, push = true) {
   document.getElementById("navFwd").disabled = state.navIdx >= state.navStack.length - 1;
   document.getElementById("advancedNavGroup").classList.toggle("hidden", !state.config.show_trace_in_sidebar && view !== "trace");
   document.body.classList.toggle("reduce-transparency", !!state.config.reduce_transparency);
+  send("set_mic_monitor", { active: view === "audio" });
   render();
 }
 
@@ -679,8 +680,8 @@ function renderAudio(el) {
       </div>
       <div class="db-meter" id="dbMeter">${segsHtml}</div>
       <div class="head-row">
-        <span style="font-size:11.5px;color:var(--text-sec)" id="dbReadout">Live input level · ${state.audioLevel.rms_db.toFixed(0)} dB</span>
-        <span class="mono" style="font-size:10.5px;color:#6EE7B7" id="peakReadout">Peak ${state.audioLevel.peak_db.toFixed(0)} dB</span>
+        <span style="font-size:11.5px;color:var(--text-sec)" id="dbReadout">${state.audioLevel.stream_active ? `Live input level · ${state.audioLevel.rms_db.toFixed(0)} dB` : "Microphone idle — released when you leave Audio"}</span>
+        <span class="mono" style="font-size:10.5px;color:${state.audioLevel.stream_active ? "#6EE7B7" : "var(--text-mut)"}" id="peakReadout">${state.audioLevel.stream_active ? `Peak ${state.audioLevel.peak_db.toFixed(0)} dB` : "OFF"}</span>
       </div>
     </div>
 
@@ -874,8 +875,11 @@ window.__tinyasrEvent = (name, data) => {
       });
       const dr = document.getElementById("dbReadout");
       const pr = document.getElementById("peakReadout");
-      if (dr) dr.textContent = `Live input level · ${data.rms_db.toFixed(0)} dB`;
-      if (pr) pr.textContent = `Peak ${data.peak_db.toFixed(0)} dB`;
+      if (dr) dr.textContent = data.stream_active ? `Live input level · ${data.rms_db.toFixed(0)} dB` : "Microphone idle — released when you leave Audio";
+      if (pr) {
+        pr.textContent = data.stream_active ? `Peak ${data.peak_db.toFixed(0)} dB` : "OFF";
+        pr.style.color = data.stream_active ? "#6EE7B7" : "var(--text-mut)";
+      }
     }
   } else if (name === "stats") {
     state.stats = data;

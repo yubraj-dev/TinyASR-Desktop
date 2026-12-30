@@ -14,15 +14,17 @@ pub struct AudioLevelSnapshot {
     pub sample_rate: u32,
     pub channels: u16,
     pub mic_available: bool,
+    pub stream_active: bool,
 }
 
 #[derive(Clone)]
 pub struct AudioMonitor {
     state: Arc<Mutex<AudioLevelSnapshot>>,
     recording: Arc<AtomicBool>,
+    monitoring: Arc<AtomicBool>,
     captured_mono: Arc<Mutex<Vec<f32>>>,
-    native_rate: u32,
-    _keep_alive: Arc<Mutex<Option<StreamHolder>>>,
+    native_rate: Arc<Mutex<u32>>,
+    keep_alive: Arc<Mutex<Option<StreamHolder>>>,
 }
 
 struct StreamHolder {
@@ -32,7 +34,7 @@ struct StreamHolder {
 unsafe impl Send for StreamHolder {}
 
 impl AudioMonitor {
-    pub fn start() -> Self {
+    pub fn new() -> Self {
         let host = cpal::default_host();
         let default_device = host.default_input_device();
         let device_name = default_device
@@ -41,84 +43,22 @@ impl AudioMonitor {
             .unwrap_or_else(|| "No microphone detected".to_string());
         let mic_available = default_device.is_some();
 
-        let mut native_rate = 16_000u32;
-        let mut native_channels = 1u16;
-
-        let state = Arc::new(Mutex::new(AudioLevelSnapshot {
-            rms_db: -60.0,
-            peak_db: -60.0,
-            level_01: 0.0,
-            device_name,
-            sample_rate: native_rate,
-            channels: native_channels,
-            mic_available,
-        }));
-        let recording = Arc::new(AtomicBool::new(false));
-        let captured_mono = Arc::new(Mutex::new(Vec::<f32>::new()));
-        let keep_alive = Arc::new(Mutex::new(None));
-
-        if let Some(device) = default_device {
-            if let Ok(supported) = device.default_input_config() {
-                let sample_fmt = supported.sample_format();
-                let config: cpal::StreamConfig = supported.into();
-                native_rate = config.sample_rate.0;
-                native_channels = config.channels;
-
-                if let Ok(mut s) = state.lock() {
-                    s.sample_rate = native_rate;
-                    s.channels = native_channels;
-                }
-
-                let st_clone = state.clone();
-                let rec_clone = recording.clone();
-                let pcm_clone = captured_mono.clone();
-                let err_st = state.clone();
-                let ch = native_channels.max(1) as usize;
-
-                let stream_res = match sample_fmt {
-                    cpal::SampleFormat::F32 => device.build_input_stream(
-                        &config,
-                        move |data: &[f32], _| {
-                            process_interleaved(data, ch, &st_clone, &rec_clone, &pcm_clone);
-                        },
-                        move |_| {
-                            if let Ok(mut s) = err_st.lock() {
-                                s.mic_available = false;
-                            }
-                        },
-                        None,
-                    ),
-                    cpal::SampleFormat::I16 => device.build_input_stream(
-                        &config,
-                        move |data: &[i16], _| {
-                            let f: Vec<f32> = data.iter().map(|&s| s as f32 / 32768.0).collect();
-                            process_interleaved(&f, ch, &st_clone, &rec_clone, &pcm_clone);
-                        },
-                        move |_| {
-                            if let Ok(mut s) = err_st.lock() {
-                                s.mic_available = false;
-                            }
-                        },
-                        None,
-                    ),
-                    _ => Err(cpal::BuildStreamError::StreamConfigNotSupported),
-                };
-
-                if let Ok(stream) = stream_res {
-                    let _ = stream.play();
-                    if let Ok(mut ka) = keep_alive.lock() {
-                        *ka = Some(StreamHolder { _stream: stream });
-                    }
-                }
-            }
-        }
-
         Self {
-            state,
-            recording,
-            captured_mono,
-            native_rate,
-            _keep_alive: keep_alive,
+            state: Arc::new(Mutex::new(AudioLevelSnapshot {
+                rms_db: -60.0,
+                peak_db: -60.0,
+                level_01: 0.0,
+                device_name,
+                sample_rate: 16_000,
+                channels: 1,
+                mic_available,
+                stream_active: false,
+            })),
+            recording: Arc::new(AtomicBool::new(false)),
+            monitoring: Arc::new(AtomicBool::new(false)),
+            captured_mono: Arc::new(Mutex::new(Vec::<f32>::new())),
+            native_rate: Arc::new(Mutex::new(16_000)),
+            keep_alive: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -150,7 +90,115 @@ impl AudioMonitor {
                 sample_rate: 16_000,
                 channels: 1,
                 mic_available: false,
+                stream_active: false,
             })
+    }
+
+    fn ensure_stream_open(&self) {
+        let already_open = self.keep_alive.lock().map(|k| k.is_some()).unwrap_or(false);
+        if already_open {
+            return;
+        }
+
+        let host = cpal::default_host();
+        let Some(device) = host.default_input_device() else {
+            if let Ok(mut s) = self.state.lock() {
+                s.mic_available = false;
+                s.stream_active = false;
+            }
+            return;
+        };
+
+        let device_name = device
+            .name()
+            .unwrap_or_else(|_| "Default Windows Device".to_string());
+        let Ok(supported) = device.default_input_config() else {
+            return;
+        };
+
+        let sample_fmt = supported.sample_format();
+        let config: cpal::StreamConfig = supported.into();
+        let rate = config.sample_rate.0;
+        let ch_u16 = config.channels;
+        let ch = ch_u16.max(1) as usize;
+
+        if let Ok(mut nr) = self.native_rate.lock() {
+            *nr = rate;
+        }
+        if let Ok(mut s) = self.state.lock() {
+            s.device_name = device_name;
+            s.sample_rate = rate;
+            s.channels = ch_u16;
+            s.mic_available = true;
+            s.stream_active = true;
+        }
+
+        let st_clone = self.state.clone();
+        let rec_clone = self.recording.clone();
+        let pcm_clone = self.captured_mono.clone();
+        let err_st = self.state.clone();
+
+        let stream_res = match sample_fmt {
+            cpal::SampleFormat::F32 => device.build_input_stream(
+                &config,
+                move |data: &[f32], _| {
+                    process_interleaved(data, ch, &st_clone, &rec_clone, &pcm_clone);
+                },
+                move |_| {
+                    if let Ok(mut s) = err_st.lock() {
+                        s.mic_available = false;
+                        s.stream_active = false;
+                    }
+                },
+                None,
+            ),
+            cpal::SampleFormat::I16 => device.build_input_stream(
+                &config,
+                move |data: &[i16], _| {
+                    let f: Vec<f32> = data.iter().map(|&s| s as f32 / 32768.0).collect();
+                    process_interleaved(&f, ch, &st_clone, &rec_clone, &pcm_clone);
+                },
+                move |_| {
+                    if let Ok(mut s) = err_st.lock() {
+                        s.mic_available = false;
+                        s.stream_active = false;
+                    }
+                },
+                None,
+            ),
+            _ => Err(cpal::BuildStreamError::StreamConfigNotSupported),
+        };
+
+        if let Ok(stream) = stream_res {
+            if stream.play().is_ok() {
+                if let Ok(mut ka) = self.keep_alive.lock() {
+                    *ka = Some(StreamHolder { _stream: stream });
+                }
+            }
+        }
+    }
+
+    fn maybe_close_stream(&self) {
+        if !self.recording.load(Ordering::SeqCst) && !self.monitoring.load(Ordering::SeqCst) {
+            if let Ok(mut ka) = self.keep_alive.lock() {
+                *ka = None;
+            }
+            if let Ok(mut s) = self.state.lock() {
+                s.stream_active = false;
+                s.rms_db = -60.0;
+                s.peak_db = -60.0;
+                s.level_01 = 0.0;
+            }
+        }
+    }
+
+    pub fn set_monitoring(&self, active: bool) {
+        self.monitoring.store(active, Ordering::SeqCst);
+        if active {
+            self.ensure_stream_open();
+        } else {
+            self.maybe_close_stream();
+        }
     }
 
     pub fn begin_capture(&self) {
@@ -158,6 +206,7 @@ impl AudioMonitor {
             buf.clear();
         }
         self.recording.store(true, Ordering::SeqCst);
+        self.ensure_stream_open();
     }
 
     pub fn end_capture_16k(&self) -> Vec<f32> {
@@ -167,7 +216,9 @@ impl AudioMonitor {
             .lock()
             .map(|mut buf| std::mem::take(&mut *buf))
             .unwrap_or_default();
-        resample_linear(&raw_mono, self.native_rate, 16_000)
+        let src_rate = self.native_rate.lock().map(|r| *r).unwrap_or(16_000);
+        self.maybe_close_stream();
+        resample_linear(&raw_mono, src_rate, 16_000)
     }
 }
 
