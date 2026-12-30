@@ -20,6 +20,10 @@ use tao::{
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
     window::{Window, WindowBuilder},
 };
+use tray_icon::{
+    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
+    Icon as TrayIconImage, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent,
+};
 use wry::WebViewBuilder;
 
 #[derive(Debug, Clone)]
@@ -29,6 +33,50 @@ enum UserEvent {
     SetTransparency(bool),
     HotkeyToggleRecord,
     HotkeyPasteLast,
+    ShowWindow,
+    QuitApp,
+    TrayTooltip(String),
+}
+
+fn build_tray_icon() -> Option<TrayIconImage> {
+    let size: u32 = 32;
+    let mut rgba = vec![0u8; (size * size * 4) as usize];
+    let bars: &[(i32, i32, i32)] = &[
+        (6, 12, 20),
+        (10, 8, 24),
+        (14, 5, 27),
+        (18, 9, 23),
+        (22, 12, 20),
+    ];
+
+    for y in 0..size {
+        for x in 0..size {
+            let ix = x as i32;
+            let iy = y as i32;
+            let rx = (ix - 16).abs().max(8) - 8;
+            let ry = (iy - 16).abs().max(8) - 8;
+            let in_round = (rx * rx + ry * ry) <= 64 && ix >= 1 && ix <= 30 && iy >= 1 && iy <= 30;
+            if !in_round {
+                continue;
+            }
+            let in_bar = bars
+                .iter()
+                .any(|&(bx, y0, y1)| ix >= bx && ix <= bx + 2 && iy >= y0 && iy <= y1);
+            let idx = ((y * size + x) * 4) as usize;
+            if in_bar {
+                rgba[idx] = 255;
+                rgba[idx + 1] = 255;
+                rgba[idx + 2] = 255;
+                rgba[idx + 3] = 255;
+            } else {
+                rgba[idx] = 24;
+                rgba[idx + 1] = 24;
+                rgba[idx + 2] = 27;
+                rgba[idx + 3] = 255;
+            }
+        }
+    }
+    TrayIconImage::from_rgba(rgba, size, size).ok()
 }
 
 #[derive(Debug, Deserialize)]
@@ -217,6 +265,7 @@ fn handle_ipc(raw: &str, state: Arc<SharedState>, proxy: EventLoopProxy<UserEven
                 *rec = true;
             }
             state.audio.begin_capture();
+            let _ = proxy.send_event(UserEvent::TrayTooltip("TinyASR — Recording…".to_string()));
             push_js_event(&proxy, "recording", &serde_json::json!({ "active": true }));
         }
         "cancel_recording" => {
@@ -224,6 +273,7 @@ fn handle_ipc(raw: &str, state: Arc<SharedState>, proxy: EventLoopProxy<UserEven
                 *rec = false;
             }
             let _ = state.audio.end_capture_16k();
+            let _ = proxy.send_event(UserEvent::TrayTooltip("TinyASR — Ready".to_string()));
             push_js_event(&proxy, "recording", &serde_json::json!({ "active": false, "cancelled": true }));
         }
         "stop_recording" => {
@@ -235,12 +285,14 @@ fn handle_ipc(raw: &str, state: Arc<SharedState>, proxy: EventLoopProxy<UserEven
             let st_bg = state.clone();
             let px_bg = proxy.clone();
 
+            let _ = proxy.send_event(UserEvent::TrayTooltip("TinyASR — Decoding…".to_string()));
             push_js_event(&proxy, "decoding", &serde_json::json!({ "active": true }));
 
             std::thread::spawn(move || {
                 let res = st_bg
                     .engine
                     .transcribe_16k(&pcm_16k, &cfg.active_pack, cfg.worker_threads, cfg.strict_offline_mode);
+                let _ = px_bg.send_event(UserEvent::TrayTooltip("TinyASR — Ready".to_string()));
                 push_js_event(&px_bg, "decoding", &serde_json::json!({ "active": false }));
 
                 if !res.ok {
@@ -437,6 +489,61 @@ fn main() {
         .build(&window)
         .expect("Failed to initialize WebView2");
 
+    let tray_menu = Menu::new();
+    let item_open = MenuItem::new("Open TinyASR", true, None);
+    let item_dictate = MenuItem::new("Dictate (Ctrl+Space)", true, None);
+    let item_paste = MenuItem::new("Paste last transcript", true, None);
+    let item_sep = PredefinedMenuItem::separator();
+    let item_quit = MenuItem::new("Quit TinyASR", true, None);
+    let _ = tray_menu.append_items(&[&item_open, &item_dictate, &item_paste, &item_sep, &item_quit]);
+
+    let id_open = item_open.id().clone();
+    let id_dictate = item_dictate.id().clone();
+    let id_paste = item_paste.id().clone();
+    let id_quit = item_quit.id().clone();
+
+    let tray_icon = build_tray_icon().and_then(|icon| {
+        TrayIconBuilder::new()
+            .with_menu(Box::new(tray_menu))
+            .with_tooltip("TinyASR — Ready")
+            .with_icon(icon)
+            .build()
+            .ok()
+    });
+
+    let px_tray = proxy.clone();
+    std::thread::spawn(move || {
+        let rx = TrayIconEvent::receiver();
+        loop {
+            if let Ok(TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            }) = rx.recv()
+            {
+                let _ = px_tray.send_event(UserEvent::ShowWindow);
+            }
+        }
+    });
+
+    let px_menu = proxy.clone();
+    std::thread::spawn(move || {
+        let rx = MenuEvent::receiver();
+        loop {
+            if let Ok(ev) = rx.recv() {
+                if ev.id == id_open {
+                    let _ = px_menu.send_event(UserEvent::ShowWindow);
+                } else if ev.id == id_dictate {
+                    let _ = px_menu.send_event(UserEvent::HotkeyToggleRecord);
+                } else if ev.id == id_paste {
+                    let _ = px_menu.send_event(UserEvent::HotkeyPasteLast);
+                } else if ev.id == id_quit {
+                    let _ = px_menu.send_event(UserEvent::QuitApp);
+                }
+            }
+        }
+    });
+
     let hk_manager = GlobalHotKeyManager::new().ok();
     let hk_dictate = HotKey::new(Some(Modifiers::CONTROL), Code::Space);
     let hk_paste = HotKey::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyV);
@@ -480,12 +587,28 @@ fn main() {
     });
 
     event_loop.run(move |event, _, control_flow| {
+        let _keep_hk = &hk_manager;
+        let _keep_tray = &tray_icon;
         *control_flow = ControlFlow::Wait;
 
         match event {
             Event::NewEvents(StartCause::Init) => {}
             Event::UserEvent(UserEvent::EvalJs(script)) => {
                 let _ = webview.evaluate_script(&script);
+            }
+            Event::UserEvent(UserEvent::ShowWindow) => {
+                window.set_visible(true);
+                window.set_minimized(false);
+                window.set_focus();
+            }
+            Event::UserEvent(UserEvent::QuitApp) => {
+                state.audio.set_monitoring(false);
+                *control_flow = ControlFlow::Exit;
+            }
+            Event::UserEvent(UserEvent::TrayTooltip(tip)) => {
+                if let Some(ref tray) = tray_icon {
+                    let _ = tray.set_tooltip(Some(&tip));
+                }
             }
             Event::UserEvent(UserEvent::WinAction(action)) => match action.as_str() {
                 "minimize" => {
@@ -498,7 +621,10 @@ fn main() {
                 }
                 "close" => {
                     state.audio.set_monitoring(false);
-                    *control_flow = ControlFlow::Exit;
+                    window.set_visible(false);
+                    if let Some(ref tray) = tray_icon {
+                        let _ = tray.set_tooltip(Some("TinyASR — Ready (Ctrl+Space)"));
+                    }
                 }
                 _ => {}
             },
@@ -514,6 +640,9 @@ fn main() {
                 };
                 if now_rec {
                     state.audio.begin_capture();
+                    if let Some(ref tray) = tray_icon {
+                        let _ = tray.set_tooltip(Some("TinyASR — Recording…"));
+                    }
                     push_js_event(&proxy, "recording", &serde_json::json!({ "active": true }));
                 } else {
                     let raw = serde_json::json!({ "cmd": "stop_recording", "payload": {} }).to_string();
@@ -530,7 +659,10 @@ fn main() {
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
-            } => *control_flow = ControlFlow::Exit,
+            } => {
+                state.audio.set_monitoring(false);
+                window.set_visible(false);
+            }
             _ => {}
         }
     });
