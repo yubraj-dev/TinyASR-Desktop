@@ -729,12 +729,12 @@ fn apply_pill_region(win: &Window, shapes: &[(i32, i32, i32, i32, i32)]) {
         let mut iter = shapes.iter();
         let &(x1, y1, x2, y2, r) = iter.next().unwrap();
         let total = CreateRoundRectRgn(x1, y1, x2, y2, r, r);
-        if total == 0 {
+        if total.is_null() {
             return;
         }
         for &(ax1, ay1, ax2, ay2, ar) in iter {
             let part = CreateRoundRectRgn(ax1, ay1, ax2, ay2, ar, ar);
-            if part != 0 {
+            if !part.is_null() {
                 CombineRgn(total, total, part, RGN_OR);
                 DeleteObject(part);
             }
